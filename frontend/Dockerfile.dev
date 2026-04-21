@@ -1,0 +1,19 @@
+# Next.js dev container. Assumes frontend/ has been scaffolded via ./scripts/init_frontend.sh.
+FROM node:24.13.1-slim
+
+WORKDIR /app
+
+# pnpm pinned to match the team agreement (docs/tech-stack.md)
+RUN npm install -g pnpm@9 && pnpm config set store-dir /root/.pnpm-store
+
+# Install deps first (layer caching). If pnpm-lock.yaml is missing (first boot),
+# fall back to a non-frozen install that generates the lockfile.
+COPY package.json pnpm-lock.yaml* ./
+RUN pnpm install --frozen-lockfile || pnpm install
+
+# Copy the rest (volume mount in compose overrides this at runtime)
+COPY . .
+
+EXPOSE 3000
+
+CMD ["pnpm", "dev"]
