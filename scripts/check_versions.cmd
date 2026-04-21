@@ -41,6 +41,18 @@ echo --- Claude Code (runs inside WSL login shell for correct PATH) ---
 wsl -- bash -lc "claude --version"
 echo.
 
+echo --- Host Python (optional, for editor IntelliSense) ---
+python --version
+echo.
+
+echo --- Host Node.js (optional, for editor IntelliSense) ---
+node --version
+echo.
+
+echo --- Host npm (comes with Node) ---
+npm --version
+echo.
+
 echo === End of check ===
 
 endlocal
