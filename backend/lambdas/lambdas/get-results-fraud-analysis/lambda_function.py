@@ -7,6 +7,7 @@ S3_BUCKET = os.environ["S3_BUCKET"]
 TRANSCRIPTIONS_PREFIX = os.environ["TRANSCRIPTIONS_PREFIX"]
 ANALYSIS_PREFIX = os.environ["ANALYSIS_PREFIX"]
 AUDIO_PREFIX = os.environ["AUDIO_PREFIX"]
+CLEANED_AUDIO_PREFIX = os.environ.get("CLEANED_AUDIO_PREFIX", "audio_cleaned/")
 
 s3 = boto3.client("s3", region_name=REGION)
 
@@ -55,6 +56,16 @@ def get_audio_url(alert_id, file_name):
     return f"https://{S3_BUCKET}.s3.{REGION}.amazonaws.com/{audio_key}"
 
 
+def get_cleaned_audio_url(alert_id, file_name):
+    base = file_name.rsplit(".", 1)[0] if "." in file_name else file_name
+    cleaned_key = f"{CLEANED_AUDIO_PREFIX}{alert_id}__{base}.wav"
+    try:
+        s3.head_object(Bucket=S3_BUCKET, Key=cleaned_key)
+        return f"https://{S3_BUCKET}.s3.{REGION}.amazonaws.com/{cleaned_key}"
+    except s3.exceptions.ClientError:
+        return None
+
+
 def get_transcription(alert_id):
     s3_key = find_file_by_alert_id(TRANSCRIPTIONS_PREFIX, alert_id)
 
@@ -72,6 +83,7 @@ def get_transcription(alert_id):
         file_name = data.get("file_name", "")
         if file_name:
             data["audio_url"] = get_audio_url(alert_id, file_name)
+            data["cleaned_audio_url"] = get_cleaned_audio_url(alert_id, file_name)
 
         return response(200, data)
 
@@ -93,6 +105,7 @@ def get_analysis(alert_id):
         file_name = data.get("file_name", "")
         if file_name:
             data["audio_url"] = get_audio_url(alert_id, file_name)
+            data["cleaned_audio_url"] = get_cleaned_audio_url(alert_id, file_name)
 
         return response(200, data)
 

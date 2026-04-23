@@ -16,6 +16,7 @@ import urllib.parse
 
 import boto3
 import numpy as np
+import soundfile as sf
 import webrtcvad
 
 # Lazy-import librosa + noisereduce inside the handler — their import takes 4-8s, which blows
@@ -33,12 +34,13 @@ def _lazy_imports():
         _nr = _n
     return _librosa, _nr
 
-AWS_REGION     = os.environ["AWS_REGION"]
-S3_BUCKET      = os.environ["S3_BUCKET"]
-AUDIO_PREFIX   = os.environ["AUDIO_PREFIX"]     # audio/
-TRX_PREFIX     = os.environ["TRX_PREFIX"]       # transcriptions/
-OUTPUT_PREFIX  = os.environ["OUTPUT_PREFIX"]    # voice_features/
-TARGET_SR      = int(os.environ.get("TARGET_SR", "16000"))
+AWS_REGION          = os.environ["AWS_REGION"]
+S3_BUCKET           = os.environ["S3_BUCKET"]
+AUDIO_PREFIX        = os.environ["AUDIO_PREFIX"]               # audio/
+TRX_PREFIX          = os.environ["TRX_PREFIX"]                 # transcriptions/
+OUTPUT_PREFIX       = os.environ["OUTPUT_PREFIX"]              # voice_features/
+CLEANED_AUDIO_PREFIX = os.environ.get("CLEANED_AUDIO_PREFIX", "audio_cleaned/")
+TARGET_SR           = int(os.environ.get("TARGET_SR", "16000"))
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
 
@@ -103,6 +105,17 @@ def process_file(trx_key: str) -> None:
         "sample_rate_raw": int(sr_raw),
         "sample_rate_clean": TARGET_SR,
     }
+
+    # Persist the cleaned 16kHz waveform as WAV so the frontend can play it alongside the original.
+    cleaned_local = f"/tmp/{base}_cleaned.wav"
+    sf.write(cleaned_local, y, TARGET_SR, subtype="PCM_16")
+    cleaned_key = f"{CLEANED_AUDIO_PREFIX}{base}.wav"
+    s3.upload_file(cleaned_local, S3_BUCKET, cleaned_key, ExtraArgs={"ContentType": "audio/wav"})
+    print(f"SAVED cleaned audio → s3://{S3_BUCKET}/{cleaned_key}")
+    try:
+        os.remove(cleaned_local)
+    except Exception:
+        pass
 
     vad = webrtcvad.Vad(2)
     features = []

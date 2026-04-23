@@ -94,6 +94,7 @@ CONFIGS = [
             "AUDIO_PREFIX": "audio/",
             "TRX_PREFIX": "transcriptions/",
             "OUTPUT_PREFIX": "voice_features/",
+            "CLEANED_AUDIO_PREFIX": "audio_cleaned/",
             "TARGET_SR": "16000",
         },
         "timeout": 900,
@@ -135,7 +136,7 @@ CONFIGS = [
         "dir": "get-results-fraud-analysis",
         "type": "zip",
         "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
-                "AUDIO_PREFIX": "audio/"},
+                "AUDIO_PREFIX": "audio/", "CLEANED_AUDIO_PREFIX": "audio_cleaned/"},
         "timeout": 30,
     },
     {
@@ -143,7 +144,8 @@ CONFIGS = [
         "dir": "get-full-fraud-analysis",
         "type": "zip",
         "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
-                "AUDIO_PREFIX": "audio/", "METADATA_PREFIX": "metadata/"},
+                "AUDIO_PREFIX": "audio/", "CLEANED_AUDIO_PREFIX": "audio_cleaned/",
+                "METADATA_PREFIX": "metadata/"},
         "timeout": 30,
     },
     {
