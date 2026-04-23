@@ -1,0 +1,6 @@
+[
+  {
+    "Id": "compliance-check-target",
+    "Arn": "arn:aws:lambda:<AWS_REGION>:<ACCOUNT_ID>:function:compliance-check-fraud-analysis"
+  }
+]

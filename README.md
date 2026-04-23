@@ -1,6 +1,6 @@
 # EchoIQ — Collections AI Hackathon
 
-Two-person team repo for a 36-hour AI hackathon. Problem statement will be picked from a set of 19 at kickoff; this scaffold is problem-agnostic and deploys to AWS.
+Two-person team repo for a 36-hour AI hackathon. **Problem picked: #6 EchoIQ — Customer Emotion & Dialect Intelligence** (see [`docs/problem-statement.md`](./docs/problem-statement.md)). Deploys to AWS.
 
 ## Team
 

@@ -1,25 +1,13 @@
-# Local dev. Edit code on host, then run `docker compose restart <service>` to apply changes.
-# No file-watching polling — manual restart is the standard workflow.
+# Local dev — frontend only. Backend is an AWS Lambda fleet, tested directly via boto3 / invoke.
+# Edit code on host, then `docker compose restart frontend` to apply changes.
+# No polling-based watchers — manual restart is the standard workflow.
 
 services:
-  backend:
-    build:
-      context: ./backend
-    container_name: hackathon-backend
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./backend:/app
-    env_file:
-      - path: ./backend/.env
-        required: false
-    restart: unless-stopped
-
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile.dev
-    container_name: hackathon-frontend
+    container_name: echoiq-demo-bucket-frontend
     ports:
       - "3000:3000"
     volumes:
@@ -29,6 +17,4 @@ services:
     env_file:
       - path: ./frontend/.env.local
         required: false
-    depends_on:
-      - backend
     restart: unless-stopped

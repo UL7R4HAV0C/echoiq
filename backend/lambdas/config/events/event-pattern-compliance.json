@@ -1,0 +1,12 @@
+{
+  "source": ["aws.s3"],
+  "detail-type": ["Object Created"],
+  "detail": {
+    "bucket": {
+      "name": ["cn-fraud-analysis"]
+    },
+    "object": {
+      "key": [{"prefix": "transcriptions/"}]
+    }
+  }
+}
