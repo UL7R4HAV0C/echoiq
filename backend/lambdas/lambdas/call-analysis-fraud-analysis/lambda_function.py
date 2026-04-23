@@ -28,6 +28,7 @@ PROMPT_ARN     = os.environ["PROMPT_ARN"]
 PROMPT_VERSION = os.environ["PROMPT_VERSION"]
 BEDROCK_MODEL  = os.environ["BEDROCK_MODEL_ID"]
 MAX_RETRIES    = int(os.environ.get("MAX_RETRIES", "3"))
+DISTRESS_THRESHOLD = float(os.environ.get("DISTRESS_THRESHOLD", "0.80"))
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
 bedrock_agent = boto3.client("bedrock-agent", region_name=AWS_REGION)
@@ -53,9 +54,13 @@ AGENT_GUIDANCE_RULES = {
 
 
 def lambda_handler(event, context):
-    for record in event.get("Records", []):
-        key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
-        if not key.startswith(INPUT_PREFIX) or not key.endswith(".json"):
+    print("Received event:", json.dumps(event))
+    keys = _extract_keys(event)
+    for key in keys:
+        if not key.endswith(".json"):
+            continue
+        if not (key.startswith(INPUT_PREFIX) or key.startswith(DIALECT_PREFIX)):
+            print(f"SKIP key={key} — not from voice_features/ or dialect_demographics/")
             continue
         try:
             process_file(key)
@@ -63,6 +68,20 @@ def lambda_handler(event, context):
             print(f"ERROR key={key} error={e}")
             raise
     return {"statusCode": 200}
+
+
+def _extract_keys(event):
+    """Handle both S3-direct and EventBridge S3 event shapes."""
+    keys = []
+    for record in event.get("Records", []):
+        k = record.get("s3", {}).get("object", {}).get("key")
+        if k:
+            keys.append(urllib.parse.unquote_plus(k))
+    detail = event.get("detail") or {}
+    k = detail.get("object", {}).get("key")
+    if k:
+        keys.append(urllib.parse.unquote_plus(k))
+    return keys
 
 
 def _base_name(key: str) -> str:
@@ -122,6 +141,26 @@ def process_file(key: str) -> None:
         base_guidance = AGENT_GUIDANCE_RULES.get(turn.get("emotion"), "Continue professionally.")
         turn["agent_guidance"] = " ".join(base_guidance.split()[:20])
 
+    # Distress escalation — deterministic, computed in Lambda (not Claude).
+    # Threshold check against per-turn Distress probability. First crossing = supervisor alert.
+    supervisor_alert = None
+    for turn in claude_out.get("turns", []):
+        distress_score = float(turn.get("probabilities", {}).get("Distress", 0.0))
+        if distress_score >= DISTRESS_THRESHOLD:
+            turn["distress_flag"] = True
+            if supervisor_alert is None:
+                supervisor_alert = {
+                    "turn_index": turn.get("turn_index"),
+                    "timestamp": turn.get("start_time"),
+                    "distress_score": round(distress_score, 3),
+                    "reason": f"Borrower Distress probability {distress_score:.2f} >= threshold {DISTRESS_THRESHOLD}",
+                }
+    summary = claude_out.setdefault("summary", {})
+    summary["distress_escalation"] = supervisor_alert is not None
+    if supervisor_alert is not None:
+        summary["supervisor_alert"] = supervisor_alert
+        print(f"DISTRESS_ESCALATION_TRIGGERED turn={supervisor_alert['turn_index']} score={supervisor_alert['distress_score']}")
+
     result = {
         "alert_id": transcription.get("alert_id", base),
         "file_name": transcription.get("file_name", base),
@@ -155,7 +194,7 @@ def run_claude_emotion(**variables) -> dict:
             out = bedrock_runtime.converse(
                 modelId=BEDROCK_MODEL,
                 messages=[{"role": "user", "content": [{"text": rendered}]}],
-                inferenceConfig={"temperature": 0.3, "maxTokens": 16384},
+                inferenceConfig={"maxTokens": 16384},
             )
             text = out["output"]["message"]["content"][0]["text"].strip()
             return _strip_and_parse(text)

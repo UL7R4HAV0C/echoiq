@@ -1,29 +1,45 @@
-import os
+"""EchoIQ_gemini_transcription — Gemini Flash communication_quality + transcription + translation.
+
+Triggered by S3 ObjectCreated on audio/ prefix. Writes transcriptions/<base>.json which triggers
+voice_features (S3) + dialect_demographics (EventBridge).
+
+Calls (all via google-genai SDK, matching the dialect_demographics pattern):
+  1. Gemini Flash (audio) → communication_quality
+  2. Gemini Flash (audio) → transcription + diarization + language detection
+  3. Gemini Flash-Lite (text) → translation to English (regional calls only)
+"""
+import base64
 import json
-import uuid
+import os
 import time
 import urllib.parse
-from urllib.request import Request, urlopen
-from urllib.error import HTTPError
-import boto3
 
-# ── Environment ──────────────────────────────────────────────────────────────
+import boto3
+from google import genai
+from google.genai import types
+from openai import OpenAI
+
 AWS_REGION              = os.environ["AWS_REGION"]
 S3_BUCKET               = os.environ["S3_BUCKET"]
 S3_INPUT_PREFIX         = os.environ["S3_INPUT_PREFIX"]
 OUTPUT_PREFIX           = os.environ["OUTPUT_PREFIX"]
 GEMINI_API_KEY          = os.environ["GEMINI_API_KEY"]
-GEMINI_MODEL_PRO        = os.environ["GEMINI_MODEL_PRO"]
-GEMINI_MODEL_FLASH      = os.environ["GEMINI_MODEL_FLASH"]
-GEMINI_MODEL_FLASH_LITE = os.environ["GEMINI_MODEL_FLASH_LITE"]
+GEMINI_MODEL_PRO          = os.environ["GEMINI_MODEL_PRO"]
+GEMINI_MODEL_FLASH        = os.environ["GEMINI_MODEL_FLASH"]
+GEMINI_MODEL_FLASH_LITE   = os.environ["GEMINI_MODEL_FLASH_LITE"]
+GEMINI_MODEL_FLASH_STABLE = os.environ["GEMINI_MODEL_FLASH_STABLE"]
+OPENAI_API_KEY            = os.environ["OPENAI_API_KEY"]
+OPENAI_MODEL_AUDIO        = os.environ["OPENAI_MODEL_AUDIO"]
+OPENAI_MODEL_TEXT         = os.environ["OPENAI_MODEL_TEXT"]
+OPENAI_MODEL_AUDIO_STABLE = os.environ["OPENAI_MODEL_AUDIO_STABLE"]
+OPENAI_MODEL_TEXT_STABLE  = os.environ["OPENAI_MODEL_TEXT_STABLE"]
 REGIONAL_LANGUAGE_CODES = os.environ.get(
     "REGIONAL_LANGUAGE_CODES", "mr-IN,ta-IN,te-IN,bn-IN,gu-IN,kn-IN,ml-IN,or-IN,pa-IN"
 ).split(",")
-MAX_RETRIES             = int(os.environ.get("MAX_RETRIES", "3"))
+MAX_RETRIES               = int(os.environ.get("MAX_RETRIES", "3"))
 
 SUPPORTED_EXTENSIONS = (".mp3", ".wav", ".mp4", ".m4a", ".flac")
 
-# BCP-47 mapping from Gemini free-text language name → language_code
 LANGUAGE_CODE_MAP = {
     "English":   "en-IN",
     "Hindi":     "hi-IN",
@@ -39,23 +55,26 @@ LANGUAGE_CODE_MAP = {
 }
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
+_client = genai.Client(api_key=GEMINI_API_KEY)
+_openai = OpenAI(api_key=OPENAI_API_KEY)
+
+# ── Fallback tier chains (see docs/architecture.md / brainstorm 2026-04-23) ──
+AUDIO_TIERS = [
+    ("gemini", GEMINI_MODEL_FLASH,        2),
+    ("openai", OPENAI_MODEL_AUDIO,        2),
+    ("gemini", GEMINI_MODEL_FLASH_STABLE, 1),
+    ("openai", OPENAI_MODEL_AUDIO_STABLE, 1),
+]
+TEXT_TIERS = [
+    ("gemini", GEMINI_MODEL_FLASH_LITE,  2),
+    ("openai", OPENAI_MODEL_TEXT,        2),
+    ("openai", OPENAI_MODEL_TEXT_STABLE, 1),
+]
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def lambda_handler(event, context):
-    """
-    EchoIQ gemini_transcription Lambda.
-
-    Triggered by: S3 ObjectCreated on audio/ prefix.
-
-    Calls:
-      1. Gemini Flash (audio) → communication_quality (collections-framed audio signals)
-      2. Gemini Flash (audio) → transcription + diarization + audio_flag + language detection
-      3. Gemini Flash-Lite (text) → translation to English (regional calls only)
-
-    Writes transcriptions/<base_name>.json which triggers voice_features + dialect_demographics.
-    """
     print("Received event:", json.dumps(event))
 
     for record in event.get("Records", []):
@@ -99,36 +118,30 @@ def process_file(bucket, key):
         print(f"Output already exists: {output_key}. Skipping.")
         return
 
-    response    = s3.get_object(Bucket=bucket, Key=key)
-    audio_bytes = response["Body"].read()
-    mime_type   = get_mime_type(key)
+    ext = key.rsplit(".", 1)[-1]
+    local = f"/tmp/{base_name}.{ext}"
+    s3.download_file(bucket, key, local)
 
-    file_uri = None
+    uploaded = None
     try:
-        file_uri  = gemini_upload_file(audio_bytes, mime_type)
-        file_name = file_uri.rstrip("/").split("/")[-1]
-        gemini_wait_active(file_name)
-        print(f"Gemini file ready: {file_uri}")
+        uploaded = _client.files.upload(file=local)
+        _wait_active(uploaded.name)
+        print(f"Gemini file ready: {uploaded.name}")
 
-        # Call 1: audio signals (collections-framed)
         communication_quality = None
         language_detected     = None
         try:
-            communication_quality = get_communication_quality(file_uri, mime_type)
+            communication_quality = get_communication_quality(uploaded, local, ext)
             if communication_quality:
                 language_detected = communication_quality.get("language_detected")
         except Exception as e:
             print(f"METRIC:SIGNAL_FAILURE key={key} error={str(e)}")
-            # Non-fatal — continue
 
         language_code, is_regional = resolve_language(language_detected)
         detect_language_in_prompt  = language_detected is None
 
-        # Call 2: transcription + diarization (+ language detection if needed)
         transcription_result = get_transcription(
-            file_uri, mime_type,
-            communication_quality,
-            detect_language_in_prompt
+            uploaded, local, ext, communication_quality, detect_language_in_prompt
         )
         if detect_language_in_prompt and "language_code" in transcription_result:
             raw_lang = transcription_result.pop("language_code", None)
@@ -144,7 +157,6 @@ def process_file(bucket, key):
         total_duration = segments[-1]["end_time"] if segments else "00:00"
         speakers       = {seg["speaker"] for seg in segments}
 
-        # Call 3: translation (regional only, text-only, cheapest model)
         translation_en = None
         if is_regional:
             try:
@@ -183,8 +195,15 @@ def process_file(bucket, key):
         tag_as_processed(bucket, key)
 
     finally:
-        if file_uri:
-            gemini_delete_file(file_uri)
+        if uploaded is not None:
+            try:
+                _client.files.delete(name=uploaded.name)
+            except Exception:
+                pass
+        try:
+            os.remove(local)
+        except Exception:
+            pass
 
 
 # ── Idempotency ───────────────────────────────────────────────────────────────
@@ -222,39 +241,12 @@ def tag_as_processed(bucket, key):
     print(f"Tagged as processed: {key}")
 
 
-# ── Gemini File API ───────────────────────────────────────────────────────────
+# ── Gemini SDK helpers ────────────────────────────────────────────────────────
 
-def gemini_upload_file(audio_bytes, mime_type):
-    boundary = uuid.uuid4().hex
-    meta     = json.dumps({"file": {"display_name": "echoiq_call"}}).encode("utf-8")
-    body = (
-        f"--{boundary}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n"
-        .encode("utf-8") + meta +
-        f"\r\n--{boundary}\r\nContent-Type: {mime_type}\r\n\r\n"
-        .encode("utf-8") + audio_bytes +
-        f"\r\n--{boundary}--".encode("utf-8")
-    )
-    url = f"https://generativelanguage.googleapis.com/upload/v1beta/files?key={GEMINI_API_KEY}"
-    req = Request(
-        url, data=body,
-        headers={
-            "Content-Type": f"multipart/related; boundary={boundary}",
-            "X-Goog-Upload-Protocol": "multipart"
-        },
-        method="POST"
-    )
-    with urlopen(req, timeout=180) as resp:
-        result = json.loads(resp.read().decode("utf-8"))
-    return result["file"]["uri"]
-
-
-def gemini_wait_active(file_name, max_polls=10, interval=3):
-    url = f"https://generativelanguage.googleapis.com/v1beta/files/{file_name}?key={GEMINI_API_KEY}"
+def _wait_active(file_name, max_polls=20, interval=3):
     for attempt in range(max_polls):
-        req = Request(url, method="GET")
-        with urlopen(req, timeout=30) as resp:
-            info = json.loads(resp.read().decode("utf-8"))
-        state = info.get("state", "")
+        refreshed = _client.files.get(name=file_name)
+        state = refreshed.state.name
         if state == "ACTIVE":
             return
         if state == "FAILED":
@@ -264,67 +256,71 @@ def gemini_wait_active(file_name, max_polls=10, interval=3):
     raise RuntimeError(f"Gemini file {file_name} did not become ACTIVE after {max_polls} polls")
 
 
-def gemini_delete_file(file_uri):
-    try:
-        file_name = file_uri.rstrip("/").split("/")[-1]
-        url = f"https://generativelanguage.googleapis.com/v1beta/files/{file_name}?key={GEMINI_API_KEY}"
-        req = Request(url, method="DELETE")
-        with urlopen(req, timeout=30):
-            pass
-    except Exception:
-        pass
+def _call_llm(tiers, prompt, file_obj=None, local_path=None, audio_format=None):
+    """Walk through tier list until one succeeds. Returns parsed JSON dict.
 
-
-# ── Gemini inference ──────────────────────────────────────────────────────────
-
-def call_gemini(payload, model):
-    """Call Gemini generateContent with retry on 429/503. Returns parsed JSON dict."""
-    result = None
-    for attempt in range(1, MAX_RETRIES + 1):
-        active_url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={GEMINI_API_KEY}"
-        )
-        req = Request(active_url, data=json.dumps(payload).encode("utf-8"),
-                      headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urlopen(req, timeout=840) as resp:
-                result = json.loads(resp.read().decode("utf-8"))
-            break
-        except HTTPError as e:
+    tiers:        list of (provider, model, attempts) tuples.
+    prompt:       text prompt (same body works for both Gemini and OpenAI).
+    file_obj:     Gemini uploaded file (required for audio calls on Gemini tier).
+    local_path:   path to audio on /tmp (required for audio calls on OpenAI tier).
+    audio_format: "mp3" / "wav" / etc. (required for audio calls on OpenAI tier).
+    """
+    last_err = None
+    for provider, model, attempts in tiers:
+        for attempt in range(1, attempts + 1):
             try:
-                raw = e.read().decode("utf-8")
-                error_body = " ".join(raw.split())
-            except Exception:
-                error_body = "(unreadable)"
-            if e.code in (429, 503) and attempt < MAX_RETRIES:
-                wait = 20 * attempt
-                print(f"GEMINI_HTTP_ERROR code={e.code} attempt={attempt}/{MAX_RETRIES} retry_in={wait}s model={model} body={error_body[:300]}")
-                time.sleep(wait)
-            else:
-                print(f"GEMINI_HTTP_ERROR code={e.code} attempt={attempt}/{MAX_RETRIES} model={model} body={error_body[:300]}")
-                raise
+                if provider == "gemini":
+                    contents = [file_obj, prompt] if file_obj is not None else [prompt]
+                    resp = _client.models.generate_content(
+                        model=model,
+                        contents=contents,
+                        config=types.GenerateContentConfig(temperature=0),
+                    )
+                    text = (resp.text or "").strip()
+                else:  # openai
+                    if local_path:
+                        audio_b64 = base64.b64encode(open(local_path, "rb").read()).decode()
+                        messages = [{
+                            "role": "user",
+                            "content": [
+                                {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
+                                {"type": "text", "text": prompt},
+                            ],
+                        }]
+                        resp = _openai.chat.completions.create(
+                            model=model,
+                            modalities=["text"],
+                            messages=messages,
+                        )
+                    else:
+                        resp = _openai.chat.completions.create(
+                            model=model,
+                            messages=[{"role": "user", "content": prompt}],
+                            response_format={"type": "json_object"},
+                        )
+                    text = (resp.choices[0].message.content or "").strip()
+                result = _strip_and_parse(text)
+                print(f"LLM_SUCCESS provider={provider} model={model} attempt={attempt}")
+                return result
+            except Exception as e:
+                last_err = e
+                print(f"LLM_ERROR provider={provider} model={model} attempt={attempt}/{attempts} error={str(e)[:300]}")
+                if attempt < attempts:
+                    wait = 10 * attempt if provider == "openai" else 20 * attempt
+                    time.sleep(wait)
+        print(f"LLM_TIER_EXHAUSTED provider={provider} model={model}")
+    raise RuntimeError(f"All tiers exhausted. last_err={last_err}")
 
-    if result is None:
-        raise RuntimeError("Gemini call returned no result after retries")
 
-    candidate = result.get("candidates", [{}])[0]
-    finish_reason = candidate.get("finishReason", "UNKNOWN")
-    if finish_reason not in ("STOP", ""):
-        print(f"WARN:GEMINI_FINISH_REASON finishReason={finish_reason}")
-
-    content = candidate.get("content", {})
-    parts   = content.get("parts", [])
-    if not parts:
-        print(f"ERROR:GEMINI_NO_PARTS response_keys={list(result.keys())} "
-              f"candidate_keys={list(candidate.keys())} finishReason={finish_reason}")
-        raise ValueError(f"Gemini response has no parts. finishReason={finish_reason}")
-
-    text = parts[0].get("text", "").strip()
+def _strip_and_parse(text):
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    text = text.strip()
     if text.startswith("{"):
         return json.loads(text)
-    start = text.find("{")
-    end   = text.rfind("}") + 1
+    start, end = text.find("{"), text.rfind("}") + 1
     if start != -1 and end > start:
         return json.loads(text[start:end])
     raise ValueError(f"Could not parse Gemini response as JSON. Preview: {text[:300]}")
@@ -332,7 +328,7 @@ def call_gemini(payload, model):
 
 # ── Call 1: Audio Signals (collections framing) ──────────────────────────────
 
-def get_communication_quality(file_uri, mime_type):
+def get_communication_quality(file_obj, local_path, audio_format):
     prompt = (
         "You are analysing a recorded Indian debt-collections call between a collections agent and a borrower.\n\n"
         "## Context\n"
@@ -376,17 +372,7 @@ def get_communication_quality(file_uri, mime_type):
         '  }\n'
         "}"
     )
-
-    payload = {
-        "contents": [{
-            "parts": [
-                {"file_data": {"mime_type": mime_type, "file_uri": file_uri}},
-                {"text": prompt}
-            ]
-        }],
-        "generationConfig": {"temperature": 0}
-    }
-    return call_gemini(payload, GEMINI_MODEL_FLASH)
+    return _call_llm(AUDIO_TIERS, prompt, file_obj=file_obj, local_path=local_path, audio_format=audio_format)
 
 
 # ── Call 2: Transcription (collections framing) ──────────────────────────────
@@ -456,18 +442,9 @@ def build_transcription_prompt(communication_quality, detect_language):
     return prompt
 
 
-def get_transcription(file_uri, mime_type, communication_quality, detect_language):
+def get_transcription(file_obj, local_path, audio_format, communication_quality, detect_language):
     prompt = build_transcription_prompt(communication_quality, detect_language)
-    payload = {
-        "contents": [{
-            "parts": [
-                {"file_data": {"mime_type": mime_type, "file_uri": file_uri}},
-                {"text": prompt}
-            ]
-        }],
-        "generationConfig": {"temperature": 0}
-    }
-    result = call_gemini(payload, GEMINI_MODEL_FLASH)
+    result = _call_llm(AUDIO_TIERS, prompt, file_obj=file_obj, local_path=local_path, audio_format=audio_format)
 
     if "transcription" not in result:
         raise ValueError(
@@ -502,11 +479,7 @@ def get_translation(segments, language_code):
         'Output format: {"segments": [{"speaker": "Agent", "text": "English translation", "start_time": "00:00", "end_time": "00:05"}]}\n\n'
         "Return ONLY the raw JSON object."
     )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0}
-    }
-    result = call_gemini(payload, GEMINI_MODEL_FLASH_LITE)
+    result = _call_llm(TEXT_TIERS, prompt)
     if "segments" not in result:
         raise ValueError(f"Translation response missing 'segments' key. Got: {list(result.keys())}")
     return result
@@ -554,14 +527,3 @@ def parse_audio_key(audio_key):
         alert_id          = base_name
         original_filename = full_name
     return alert_id, original_filename, base_name
-
-
-def get_mime_type(audio_key):
-    ext = audio_key.lower().rsplit(".", 1)[-1]
-    return {
-        "mp3":  "audio/mpeg",
-        "mp4":  "audio/mp4",
-        "m4a":  "audio/mp4",
-        "wav":  "audio/wav",
-        "flac": "audio/flac",
-    }.get(ext, "audio/mpeg")

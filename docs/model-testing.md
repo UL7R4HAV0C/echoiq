@@ -79,7 +79,7 @@ From the Claude emotion call on each transcript turn (English translation if reg
  P(Resignation), P(Deception)]
 ```
 
-Claude temperature set > 0 (e.g. 0.3) so outputs aren't near-deterministic 0/1. Probabilities, not hard labels.
+Claude Opus 4.7 ignores (rejects) `temperature` — sampling is model-internal. Prompt Claude to emit a calibrated probability per emotion (e.g. "0.00–1.00 to 2 decimal places, not a hard 0 or 1") so downstream LR has continuous features. If the model still saturates to 0/1, use log-odds or re-prompt with explicit calibration examples.
 
 ### Voice features (6 dims per turn)
 
@@ -233,7 +233,7 @@ Applied in order until lift ≥ 0.05 (each step budgeted ~30 min):
 | < 300 turns available → unstable AUC estimates | Switch to stratified 5-fold CV, report mean ± std |
 | Some emotions have < 10 examples | Skip those from the macro average; document exclusion |
 | Class imbalance distorts AUC | `class_weight='balanced'` in LR; stratified split; sanity-check with balanced-accuracy |
-| Claude temperature=0 gives near-binary text probabilities → LR over-fits on them | Run Claude at temperature=0.3 for emotion probability outputs; or use log-odds instead |
+| Claude emits near-binary 0/1 probabilities → LR over-fits on them | Claude Opus 4.7 rejects `temperature`, so prompt for calibrated floats (e.g. "to 2 decimal places") or convert to log-odds before feeding LR |
 | Voice features are noisy on 8 kHz GSM audio | Preprocessing stage (resample, normalize, noisereduce) must be robust before extraction |
 | Overfitting on tiny dataset | Keep model simple (LR + L2 regularisation); don't bring in deep models |
 

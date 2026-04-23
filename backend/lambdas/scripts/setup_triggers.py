@@ -81,4 +81,34 @@ try:
 except lmbd.exceptions.ResourceConflictException:
     print("EventBridge invoke permission on EchoIQ_dialect_demographics already exists")
 
+# EventBridge rule for call_analysis re-fire when dialect_demographics lands
+# (voice_features/ is already wired via S3 direct — this covers the race where dialect finishes after voice_features)
+ca_rule_name = "EchoIQ_trigger_call_analysis_on_dialect"
+events.put_rule(
+    Name=ca_rule_name,
+    EventPattern=json.dumps({
+        "source": ["aws.s3"],
+        "detail-type": ["Object Created"],
+        "detail": {
+            "bucket": {"name": [BUCKET]},
+            "object": {"key": [{"prefix": "dialect_demographics/"}]},
+        },
+    }),
+    State="ENABLED",
+)
+ca_arn = lmbd.get_function(FunctionName="EchoIQ_call_analysis")["Configuration"]["FunctionArn"]
+events.put_targets(Rule=ca_rule_name, Targets=[{"Id": "1", "Arn": ca_arn}])
+
+try:
+    lmbd.add_permission(
+        FunctionName="EchoIQ_call_analysis",
+        StatementId="EventBridgeInvokeOnDialect",
+        Action="lambda:InvokeFunction",
+        Principal="events.amazonaws.com",
+        SourceArn=events.describe_rule(Name=ca_rule_name)["Arn"],
+    )
+    print("Granted EventBridge invoke permission on EchoIQ_call_analysis (dialect re-fire)")
+except lmbd.exceptions.ResourceConflictException:
+    print("EventBridge invoke permission on EchoIQ_call_analysis (dialect re-fire) already exists")
+
 print("Triggers wired. Pipeline is live on new uploads.")
