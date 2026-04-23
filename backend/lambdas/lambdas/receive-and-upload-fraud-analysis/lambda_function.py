@@ -10,7 +10,7 @@ from urllib.error import URLError, HTTPError
 AWS_REGION = os.environ["AWS_REGION"]
 S3_BUCKET = os.environ["S3_BUCKET"]
 S3_INPUT_PREFIX = os.environ["S3_INPUT_PREFIX"]
-METADATA_PREFIX = os.environ.get("METADATA_PREFIX", "metadata/")
+METADATA_PREFIX = os.environ["METADATA_PREFIX"]
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
 

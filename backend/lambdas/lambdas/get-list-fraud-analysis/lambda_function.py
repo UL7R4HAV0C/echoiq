@@ -1,23 +1,23 @@
 import os
 import json
 import boto3
+from collections import Counter
 
 REGION = os.environ["REGION"]
 S3_BUCKET = os.environ["S3_BUCKET"]
-METADATA_PREFIX = os.environ.get("METADATA_PREFIX", "metadata/")
-TRANSCRIPTIONS_PREFIX = os.environ.get("TRANSCRIPTIONS_PREFIX", "transcriptions/")
-ANALYSIS_PREFIX = os.environ.get("ANALYSIS_PREFIX", "call_analysis/")
-COMPLIANCE_PREFIX = os.environ.get("COMPLIANCE_PREFIX", "compliance/")
+METADATA_PREFIX = os.environ["METADATA_PREFIX"]
+TRANSCRIPTIONS_PREFIX = os.environ["TRANSCRIPTIONS_PREFIX"]
+ANALYSIS_PREFIX = os.environ["ANALYSIS_PREFIX"]
 
 s3 = boto3.client("s3", region_name=REGION)
 
 
 def lambda_handler(event, context):
     """
-    Lambda 10: List + Summary
+    EchoIQ_get_list — API Gateway handler.
 
-    GET /list    — paginated, filtered list of fraud cases
-    GET /summary — aggregate stats across all cases
+    GET /list    — paginated list of calls (EchoIQ summary fields per call)
+    GET /summary — aggregate stats across all calls
     """
     print("Received event:", json.dumps(event))
 
@@ -32,12 +32,11 @@ def lambda_handler(event, context):
             return api_response(404, {"error": "Not found"})
 
     except Exception as e:
-        print(f"ERROR:L10_FAILED error={str(e)}")
+        print(f"ERROR:GET_LIST_FAILED error={str(e)}")
         return api_response(500, {"error": f"Internal error: {str(e)}"})
 
 
 def load_all_cases():
-    """Scan transcriptions/ prefix and build summary items for all cases."""
     paginator = s3.get_paginator("list_objects_v2")
     cases = []
 
@@ -58,9 +57,6 @@ def load_all_cases():
 
 
 def find_file_by_alert_id(prefix, alert_id):
-    """Find a JSON file in S3 matching the alert_id prefix.
-    Requires s3:ListBucket on bucket root (BUG-005/028 pattern).
-    """
     search_prefix = f"{prefix}{alert_id}__"
     result = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=search_prefix, MaxKeys=1)
     contents = result.get("Contents", [])
@@ -75,106 +71,78 @@ def read_s3_json(key):
 
 
 def build_case(alert_id, transcription_key):
-    """Build a list summary item for the given alert_id."""
     try:
         transcription_data = read_s3_json(transcription_key)
     except Exception as e:
-        print(f"ERROR:L10_READ_FAILED alert_id={alert_id} source=transcription error={str(e)}")
+        print(f"ERROR:READ_FAILED alert_id={alert_id} source=transcription error={str(e)}")
         return None
 
     total_duration = transcription_data.get("total_duration", "")
+    language_code = transcription_data.get("language_code", "")
     cq = transcription_data.get("communication_quality") or {}
     customer_stress = cq.get("customerStress", "")
     background_voices = cq.get("backgroundVoices", False)
-    suspicious_audio_risk = cq.get("suspiciousAudioRisk", "")
 
-    # Metadata (optional)
-    call_direction = ""
+    call_type = ""
     call_time = ""
     account_holder_name = ""
     metadata_key = find_file_by_alert_id(METADATA_PREFIX, alert_id)
     if metadata_key:
         try:
             metadata = read_s3_json(metadata_key)
-            # metadata uses call_type for inbound/outbound; expose as call_direction (always lowercase)
-            call_direction = metadata.get("call_type", "").lower()
+            call_type = metadata.get("call_type", "").lower()
             call_time = metadata.get("call_time", "")
             account_holder_name = metadata.get("account_holder_name", "")
         except Exception as e:
-            print(f"ERROR:L10_READ_FAILED alert_id={alert_id} source=metadata error={str(e)}")
+            print(f"ERROR:READ_FAILED alert_id={alert_id} source=metadata error={str(e)}")
 
-    # Analysis (optional)
-    risk_score = 0
-    risk_level = ""
-    customer_name = ""
-    transaction_amount = ""
-    transaction_channel = ""
-    analyst_name = ""
-    sentiment_classification = ""
-    languages_detected = []
-    red_flags_count = 0
+    dominant_emotion = ""
+    overall_sentiment = ""
+    distress_escalation = False
+    coaching_flags_count = 0
+    dialect_group = ""
+    demographics_segment = ""
 
     analysis_key = find_file_by_alert_id(ANALYSIS_PREFIX, alert_id)
     if analysis_key:
         try:
             analysis_data = read_s3_json(analysis_key)
             analysis = analysis_data.get("analysis") or {}
-            overview = analysis.get("overview") or {}
-            voice_analytics = analysis.get("voice_analytics") or {}
-            resolution = analysis.get("resolution") or {}
+            summary = analysis.get("summary") or {}
+            overall_sentiment = summary.get("overall_sentiment", "")
+            distress_escalation = bool(summary.get("distress_escalation", False))
+            coaching_flags_count = len(summary.get("coaching_flags") or [])
 
-            risk_assessment = overview.get("risk_assessment") or {}
-            risk_score = risk_assessment.get("risk_score", 0)
-            risk_level = risk_assessment.get("risk_level", "")
+            turns = analysis.get("turns") or []
+            if turns:
+                emotions = [t.get("fused_emotion") or t.get("emotion") for t in turns if (t.get("fused_emotion") or t.get("emotion"))]
+                if emotions:
+                    dominant_emotion = Counter(emotions).most_common(1)[0][0]
 
-            customer_details = overview.get("customer_details") or {}
-            customer_name = customer_details.get("name", "")
+            dialect = analysis_data.get("dialect") or {}
+            dialect_group = dialect.get("dialect_group", "")
 
-            transaction_details = overview.get("transaction_details") or {}
-            transaction_amount = transaction_details.get("amount", "")
-            transaction_channel = transaction_details.get("channel", "")
-
-            case_handler = resolution.get("case_handler") or {}
-            analyst_name = case_handler.get("analyst_name", "")
-
-            sentiment_classification = voice_analytics.get("sentiment_classification", "")
-            lang_analysis = voice_analytics.get("language_analysis") or {}
-            languages_detected = lang_analysis.get("languages_detected", [])
-            red_flags = voice_analytics.get("red_flags") or []
-            red_flags_count = len(red_flags)
+            demographics = analysis_data.get("demographics") or {}
+            occupation = (demographics.get("occupation_segment") or {}).get("label", "")
+            demographics_segment = occupation
         except Exception as e:
-            print(f"ERROR:L10_READ_FAILED alert_id={alert_id} source=analysis error={str(e)}")
-
-    # Compliance (optional)
-    compliance_score = 0
-    compliance_key = find_file_by_alert_id(COMPLIANCE_PREFIX, alert_id)
-    if compliance_key:
-        try:
-            compliance_data = read_s3_json(compliance_key)
-            compliance = compliance_data.get("compliance") or {}
-            compliance_score = compliance.get("overall_score", 0)
-        except Exception as e:
-            print(f"ERROR:L10_READ_FAILED alert_id={alert_id} source=compliance error={str(e)}")
+            print(f"ERROR:READ_FAILED alert_id={alert_id} source=analysis error={str(e)}")
 
     return {
         "alert_id": alert_id,
-        "call_direction": call_direction,
+        "call_type": call_type,
         "call_time": call_time,
-        "account_holder_name": account_holder_name or customer_name or None,
+        "account_holder_name": account_holder_name,
         "total_duration": total_duration,
-        "risk_score": risk_score,
-        "risk_level": risk_level,
-        "customer_name": customer_name,
-        "transaction_amount": transaction_amount,
-        "transaction_channel": transaction_channel,
-        "analyst_name": analyst_name,
-        "sentiment_classification": sentiment_classification,
-        "languages_detected": languages_detected,
-        "red_flags_count": red_flags_count,
-        "compliance_score": compliance_score,
+        "language_code": language_code,
+        "dominant_emotion": dominant_emotion,
+        "overall_sentiment": overall_sentiment,
+        "distress_escalation": distress_escalation,
+        "coaching_flags_count": coaching_flags_count,
+        "dialect_group": dialect_group,
+        "demographics_segment": demographics_segment,
         "customer_stress": customer_stress,
         "background_voices": background_voices,
-        "suspicious_audio_risk": suspicious_audio_risk,
     }
 
 
@@ -193,21 +161,20 @@ def handle_list(event):
     except (ValueError, TypeError):
         page_size = 25
 
-    call_direction = (qs.get("call_direction") or "").lower()
-    risk_level = (qs.get("risk_level") or "").upper()
+    call_type = (qs.get("call_type") or "").lower()
+    emotion = (qs.get("emotion") or "")
     search = (qs.get("search") or "").lower()
 
     cases = load_all_cases()
 
-    if call_direction:
-        cases = [c for c in cases if c["call_direction"].lower() == call_direction]
-    if risk_level:
-        cases = [c for c in cases if c["risk_level"].upper() == risk_level]
+    if call_type:
+        cases = [c for c in cases if c["call_type"].lower() == call_type]
+    if emotion:
+        cases = [c for c in cases if c["dominant_emotion"] == emotion]
     if search:
         cases = [c for c in cases if (
             search in c["alert_id"].lower() or
-            search in c["customer_name"].lower() or
-            search in c["analyst_name"].lower()
+            search in (c["account_holder_name"] or "").lower()
         )]
 
     total = len(cases)
@@ -226,34 +193,27 @@ def handle_summary(event):
     cases = load_all_cases()
 
     total_cases = len(cases)
-    by_risk_level = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
-    by_call_direction = {"inbound": 0, "outbound": 0}
-    risk_scores = []
-    compliance_scores = []
+    by_emotion = Counter()
+    by_sentiment = Counter()
+    by_call_type = Counter()
+    distress_count = 0
 
     for c in cases:
-        rl = c["risk_level"].upper()
-        if rl in by_risk_level:
-            by_risk_level[rl] += 1
-
-        cd = c["call_direction"].lower()
-        if cd in by_call_direction:
-            by_call_direction[cd] += 1
-
-        if c["risk_score"]:
-            risk_scores.append(c["risk_score"])
-        if c["compliance_score"]:
-            compliance_scores.append(c["compliance_score"])
-
-    avg_risk_score = round(sum(risk_scores) / len(risk_scores), 1) if risk_scores else 0
-    avg_compliance_score = round(sum(compliance_scores) / len(compliance_scores), 1) if compliance_scores else 0
+        if c["dominant_emotion"]:
+            by_emotion[c["dominant_emotion"]] += 1
+        if c["overall_sentiment"]:
+            by_sentiment[c["overall_sentiment"]] += 1
+        if c["call_type"]:
+            by_call_type[c["call_type"]] += 1
+        if c["distress_escalation"]:
+            distress_count += 1
 
     return api_response(200, {
         "total_cases": total_cases,
-        "by_risk_level": by_risk_level,
-        "by_call_direction": by_call_direction,
-        "avg_risk_score": avg_risk_score,
-        "avg_compliance_score": avg_compliance_score,
+        "by_emotion": dict(by_emotion),
+        "by_sentiment": dict(by_sentiment),
+        "by_call_type": dict(by_call_type),
+        "distress_escalation_count": distress_count,
     })
 
 
