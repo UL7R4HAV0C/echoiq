@@ -1,0 +1,234 @@
+"""EchoIQ_dialect_demographics — Gemini Pro + Flash dual-model consensus for dialect + demographics.
+
+Triggered by S3 ObjectCreated on transcriptions/. Reads the matching audio from audio/, calls Gemini
+Pro and Flash in sequence, computes consensus, writes JSON to dialect_demographics/.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+import urllib.parse
+from collections import Counter
+
+import boto3
+from google import genai
+from google.genai import types
+
+AWS_REGION          = os.environ["AWS_REGION"]
+S3_BUCKET           = os.environ["S3_BUCKET"]
+AUDIO_PREFIX        = os.environ["AUDIO_PREFIX"]
+TRX_PREFIX          = os.environ["TRX_PREFIX"]
+OUTPUT_PREFIX       = os.environ["OUTPUT_PREFIX"]
+GEMINI_API_KEY      = os.environ["GEMINI_API_KEY"]
+GEMINI_MODEL_PRO    = os.environ["GEMINI_MODEL_PRO"]
+GEMINI_MODEL_FLASH  = os.environ["GEMINI_MODEL_FLASH"]
+MAX_RETRIES         = int(os.environ.get("MAX_RETRIES", "3"))
+
+s3 = boto3.client("s3", region_name=AWS_REGION)
+_client = genai.Client(api_key=GEMINI_API_KEY)
+
+
+DIALECT_GROUPS = [
+    "Hindi_UP_Bihar", "Hindi_Rajasthan_MP", "Hindi_Delhi_NCR",
+    "Tamil_influenced", "Telugu_influenced", "Bengali_influenced",
+    "Marathi_influenced", "Gujarati_influenced", "Kannada_influenced",
+    "unknown",
+]
+
+DISCLAIMER = (
+    "Probabilistic agent guidance only — not a factual determination, "
+    "never a basis for differential borrower treatment."
+)
+
+
+def build_prompt() -> str:
+    groups = " | ".join(DIALECT_GROUPS)
+    return f"""You are analysing an Indian debt-collections call recording.
+
+Return TWO things about the BORROWER (not the agent):
+
+## Dialect classification
+Pick one of: {groups}
+
+Markers reference:
+- Hindi_UP_Bihar: Bhojpuri influence, verb-final structure, retroflex consonants
+- Hindi_Rajasthan_MP: Marwari/Malwi influence, distinct vowel patterns
+- Hindi_Delhi_NCR: urban code-switching, English-heavy Hinglish, fast pace
+- Tamil_influenced: SOV in English, retroflex consonants, distinctive rhythm
+- Telugu_influenced: formal register, vowel elongation, deliberate pacing
+- Bengali_influenced: soft consonants, rising intonation
+- Marathi_influenced: Mumbai Hindi particles, nasal vowels, fast cadence
+- Gujarati_influenced: specific politeness markers, soft consonants
+- Kannada_influenced: distinct stress pattern, formal honorifics
+
+## Demographic inference — all 5 dims, each with confidence + disclaimer
+Every dimension MUST include `value`, `confidence` (low | medium | high), and `confidence_note`.
+The confidence_note MUST be exactly:
+"{DISCLAIMER}"
+
+Dimensions:
+- age_bracket:    18-25 | 26-35 | 36-50 | 50+
+- gender:         Male | Female | Uncertain
+- education:      Primary | Secondary | Graduate | Post-graduate
+- urban_rural:    Urban | Semi-urban | Rural
+- region:         State-level inference (e.g. Maharashtra, Tamil Nadu, Delhi)
+
+## Output — raw JSON only, no markdown
+
+{{
+  "dialect": {{
+    "dialect_group": "Hindi_UP_Bihar",
+    "confidence": "medium",
+    "dialect_markers": ["list of observed markers"],
+    "notes": "brief free-text notes"
+  }},
+  "demographics": {{
+    "age_bracket":  {{"value": "36-50",     "confidence": "medium", "confidence_note": "{DISCLAIMER}"}},
+    "gender":       {{"value": "Male",      "confidence": "high",   "confidence_note": "{DISCLAIMER}"}},
+    "education":    {{"value": "Secondary", "confidence": "low",    "confidence_note": "{DISCLAIMER}"}},
+    "urban_rural":  {{"value": "Semi-urban","confidence": "medium", "confidence_note": "{DISCLAIMER}"}},
+    "region":       {{"value": "Bihar",     "confidence": "medium", "confidence_note": "{DISCLAIMER}"}}
+  }}
+}}
+"""
+
+
+def lambda_handler(event, context):
+    for record in event.get("Records", []):
+        key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
+        if not key.startswith(TRX_PREFIX) or not key.endswith(".json"):
+            continue
+        try:
+            process_file(key)
+        except Exception as e:
+            print(f"ERROR key={key} error={e}")
+            raise
+    return {"statusCode": 200}
+
+
+def _base_name(key: str) -> str:
+    return key.split("/")[-1].rsplit(".", 1)[0]
+
+
+def process_file(trx_key: str) -> None:
+    base = _base_name(trx_key)
+    output_key = f"{OUTPUT_PREFIX}{base}.json"
+
+    try:
+        s3.head_object(Bucket=S3_BUCKET, Key=output_key)
+        return
+    except s3.exceptions.ClientError:
+        pass
+
+    audio_key = _find_audio_key(base)
+    if not audio_key:
+        print(f"SKIP:NO_AUDIO base={base}")
+        return
+
+    ext = audio_key.rsplit(".", 1)[-1]
+    local = f"/tmp/{base}.{ext}"
+    s3.download_file(S3_BUCKET, audio_key, local)
+
+    uploaded = _client.files.upload(file=local)
+    for _ in range(20):
+        refreshed = _client.files.get(name=uploaded.name)
+        if refreshed.state.name == "ACTIVE":
+            break
+        if refreshed.state.name == "FAILED":
+            raise RuntimeError("Gemini file upload FAILED")
+        time.sleep(2)
+
+    prompt = build_prompt()
+
+    try:
+        flash_out = _call_gemini(GEMINI_MODEL_FLASH, uploaded, prompt)
+        pro_out = _call_gemini(GEMINI_MODEL_PRO, uploaded, prompt)
+    finally:
+        try:
+            _client.files.delete(name=uploaded.name)
+        except Exception:
+            pass
+        try:
+            os.remove(local)
+        except Exception:
+            pass
+
+    consensus = _consensus(flash_out, pro_out)
+
+    s3.put_object(
+        Bucket=S3_BUCKET, Key=output_key,
+        Body=json.dumps(consensus, ensure_ascii=False, indent=2).encode("utf-8"),
+        ContentType="application/json",
+    )
+    print(f"SAVED {output_key}")
+
+
+def _find_audio_key(base: str) -> str | None:
+    resp = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=f"{AUDIO_PREFIX}{base}")
+    for obj in resp.get("Contents", []):
+        if obj["Key"].lower().endswith((".mp3", ".wav", ".m4a", ".mp4", ".flac")):
+            return obj["Key"]
+    return None
+
+
+def _call_gemini(model: str, file_obj, prompt: str) -> dict:
+    last_err: Exception | None = None
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            resp = _client.models.generate_content(
+                model=model,
+                contents=[file_obj, prompt],
+                config=types.GenerateContentConfig(temperature=0),
+            )
+            text = (resp.text or "").strip()
+            return _strip_and_parse(text)
+        except Exception as e:
+            last_err = e
+            if attempt < MAX_RETRIES:
+                time.sleep(5 * attempt)
+    raise RuntimeError(f"Gemini {model} failed after {MAX_RETRIES}: {last_err}")
+
+
+def _strip_and_parse(text: str) -> dict:
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    text = text.strip()
+    if text.startswith("{"):
+        return json.loads(text)
+    start, end = text.find("{"), text.rfind("}") + 1
+    if start != -1 and end > start:
+        return json.loads(text[start:end])
+    raise ValueError(f"Cannot parse Gemini output: {text[:300]}")
+
+
+def _consensus(a: dict, b: dict) -> dict:
+    da, db = a.get("dialect", {}), b.get("dialect", {})
+    groups = [g for g in [da.get("dialect_group"), db.get("dialect_group")] if g]
+    winner = Counter(groups).most_common(1)
+    dialect_group = winner[0][0] if winner else "unknown"
+    markers = sorted({*(da.get("dialect_markers") or []), *(db.get("dialect_markers") or [])})
+    conf_rank = {"low": 0, "medium": 1, "high": 2}
+    confs = sorted([da.get("confidence", "low"), db.get("confidence", "low")], key=lambda c: conf_rank.get(c, 0))
+    avg_conf = confs[len(confs) // 2]
+
+    demo_b = b.get("demographics", {})
+    demo_a = a.get("demographics", {})
+    demographics = {}
+    for dim in ("age_bracket", "gender", "education", "urban_rural", "region"):
+        demographics[dim] = demo_b.get(dim) or demo_a.get(dim) or {
+            "value": "unknown", "confidence": "low", "confidence_note": DISCLAIMER,
+        }
+
+    return {
+        "dialect": {
+            "dialect_group": dialect_group,
+            "confidence": avg_conf,
+            "dialect_markers": markers,
+            "notes": " / ".join(n for n in [da.get("notes"), db.get("notes")] if n),
+        },
+        "demographics": demographics,
+    }
