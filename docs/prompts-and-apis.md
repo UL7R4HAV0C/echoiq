@@ -917,11 +917,25 @@ Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_
   // --- analysis merge (null until call_analysis/<base>.json written) ---
   "analysis":     { "turns": [ /* §1.5 */ ], "summary": { /* §1.5 */ } } | null,
   "dialect":      { /* §1.4 consensus */ } | null,         // only set when analysis is non-null
-  "demographics": { /* §1.4 consensus */ } | null          // only set when analysis is non-null
+  "demographics": { /* §1.4 consensus */ } | null,         // only set when analysis is non-null
+
+  "voice_features": [
+    {
+      "turn_index": 0,
+      "pitch_variance": 132.5,
+      "speech_rate": 1.5,
+      "pause_frequency": 0.5,
+      "voice_tremor": 0.045,
+      "volume_shift": 0.048,
+      "silence_fraction": 0.82
+    }
+  ]
 }
 ```
 
 **Note:** the transcription block does NOT include `translation_en` or the stand-alone `language_code` field — they are popped by the Lambda before merging. For the original-script transcript + translation, poll `GET /results/{alert_id}` instead (which also strips them) or go direct to the S3 JSON.
+
+**`voice_features`** is `null` until `EchoIQ_voice_features` Lambda completes. Array of 6-feature dicts per borrower turn, ordered by time. Frontend joins to `analysis.turns` positionally (both arrays same length, same order, one entry per borrower turn).
 
 #### Error responses
 

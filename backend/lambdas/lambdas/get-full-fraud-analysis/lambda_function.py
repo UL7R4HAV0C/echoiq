@@ -9,6 +9,7 @@ TRANSCRIPTIONS_PREFIX = os.environ["TRANSCRIPTIONS_PREFIX"]
 ANALYSIS_PREFIX = os.environ["ANALYSIS_PREFIX"]
 AUDIO_PREFIX = os.environ["AUDIO_PREFIX"]
 CLEANED_AUDIO_PREFIX = os.environ.get("CLEANED_AUDIO_PREFIX", "audio_cleaned/")
+VOICE_FEATURES_PREFIX = "voice_features/"
 
 s3 = boto3.client("s3", region_name=REGION)
 
@@ -139,6 +140,17 @@ def get_full(alert_id):
             result["analysis"] = None
     else:
         result["analysis"] = None
+
+    vf_key = find_file_by_alert_id(VOICE_FEATURES_PREFIX, alert_id)
+    if vf_key:
+        try:
+            vf_data = read_s3_json(vf_key)
+            result["voice_features"] = vf_data.get("per_turn_features")
+        except Exception as e:
+            print(f"ERROR:GET_FULL_FAILED alert_id={alert_id} source=voice_features error={str(e)}")
+            result["voice_features"] = None
+    else:
+        result["voice_features"] = None
 
     return api_response(200, result)
 
