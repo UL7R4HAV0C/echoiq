@@ -9,6 +9,10 @@ Run from repo root (PowerShell):
 """
 import io
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -47,12 +51,32 @@ COMMON_ENV = {
 
 
 def zip_dir(path: Path) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    req = path / "requirements.txt"
+    with tempfile.TemporaryDirectory() as build_s:
+        build = Path(build_s)
+        if req.exists():
+            subprocess.check_call([
+                sys.executable, "-m", "pip", "install",
+                "--platform", "manylinux2014_x86_64",
+                "--target", str(build),
+                "--implementation", "cp",
+                "--python-version", "3.11",
+                "--only-binary=:all:",
+                "--upgrade",
+                "-r", str(req),
+            ])
         for f in path.rglob("*"):
-            if f.is_file() and "__pycache__" not in str(f):
-                zf.write(f, f.relative_to(path))
-    return buf.getvalue()
+            if not f.is_file() or "__pycache__" in str(f) or f.name == "requirements.txt":
+                continue
+            dst = build / f.relative_to(path)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(f, dst)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in build.rglob("*"):
+                if f.is_file():
+                    zf.write(f, f.relative_to(build))
+        return buf.getvalue()
 
 
 CONFIGS = [
@@ -81,6 +105,12 @@ CONFIGS = [
             "GEMINI_MODEL_PRO": os.environ["GEMINI_MODEL_PRO"],
             "GEMINI_MODEL_FLASH": os.environ["GEMINI_MODEL_FLASH"],
             "GEMINI_MODEL_FLASH_LITE": os.environ["GEMINI_MODEL_FLASH_LITE"],
+            "GEMINI_MODEL_FLASH_STABLE": os.environ["GEMINI_MODEL_FLASH_STABLE"],
+            "OPENAI_API_KEY": os.environ["OPENAI_API_KEY"],
+            "OPENAI_MODEL_AUDIO": os.environ["OPENAI_MODEL_AUDIO"],
+            "OPENAI_MODEL_TEXT": os.environ["OPENAI_MODEL_TEXT"],
+            "OPENAI_MODEL_AUDIO_STABLE": os.environ["OPENAI_MODEL_AUDIO_STABLE"],
+            "OPENAI_MODEL_TEXT_STABLE": os.environ["OPENAI_MODEL_TEXT_STABLE"],
         },
         "timeout": 900,
         "memory": 1024,
@@ -111,6 +141,13 @@ CONFIGS = [
             "GEMINI_API_KEY": os.environ["GEMINI_API_KEY"],
             "GEMINI_MODEL_PRO": os.environ["GEMINI_MODEL_PRO"],
             "GEMINI_MODEL_FLASH": os.environ["GEMINI_MODEL_FLASH"],
+            "GEMINI_MODEL_PRO_STABLE": os.environ["GEMINI_MODEL_PRO_STABLE"],
+            "GEMINI_MODEL_FLASH_STABLE": os.environ["GEMINI_MODEL_FLASH_STABLE"],
+            "OPENAI_API_KEY": os.environ["OPENAI_API_KEY"],
+            "OPENAI_MODEL_AUDIO": os.environ["OPENAI_MODEL_AUDIO"],
+            "OPENAI_MODEL_TEXT": os.environ["OPENAI_MODEL_TEXT"],
+            "OPENAI_MODEL_AUDIO_STABLE": os.environ["OPENAI_MODEL_AUDIO_STABLE"],
+            "OPENAI_MODEL_TEXT_STABLE": os.environ["OPENAI_MODEL_TEXT_STABLE"],
         },
         "timeout": 900,
         "memory": 1024,
@@ -207,6 +244,24 @@ def deploy_one(cfg):
 
 
 if __name__ == "__main__":
-    for c in CONFIGS:
+    import sys
+
+    targets = [a.lower() for a in sys.argv[1:]]
+    if targets:
+        selected = [
+            c for c in CONFIGS
+            if any(t in c["name"].lower() or t in c["dir"].lower() for t in targets)
+        ]
+        if not selected:
+            names = "\n  ".join(c["name"] for c in CONFIGS)
+            print(f"No Lambdas matched {targets}. Known:\n  {names}")
+            sys.exit(1)
+        print(f"Deploying {len(selected)} of {len(CONFIGS)} Lambdas: "
+              f"{', '.join(c['name'] for c in selected)}")
+    else:
+        selected = CONFIGS
+        print(f"Deploying all {len(CONFIGS)} Lambdas.")
+
+    for c in selected:
         deploy_one(c)
-    print("\nAll Lambdas deployed.")
+    print("\nDone.")

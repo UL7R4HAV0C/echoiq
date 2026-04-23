@@ -1,87 +1,86 @@
-# AWS Deployment Plan
+# AWS Deployment
 
-## Region
-`ap-south-1` (Mumbai). Bedrock Claude 3.5 Sonnet is available there and latency is lowest for an India-based team/judges.
+Region: `ap-south-1` (Mumbai). Account: `123456789012`.
 
-## Architecture
+## Resources
 
+- **Lambdas (9)** — `EchoIQ_*` prefix. 7 zip + 2 container (`voice_features`, partially `call_analysis` via container for future use).
+- **API Gateways (2)** — `EchoIQ_upload_api` (presigned URL + metadata) and `EchoIQ_results_api` (GET endpoints).
+- **S3 bucket** — `echoiq-demo-bucket` with 8 prefixes (`audio/`, `audio_cleaned/`, `transcriptions/`, `voice_features/`, `dialect_demographics/`, `call_analysis/`, `metadata/`, `fusion/`). EventBridge notifications enabled.
+- **EventBridge rules** — `EchoIQ_trigger_dialect_demographics` (fires dialect on transcriptions writes) and `EchoIQ_trigger_call_analysis_on_dialect` (fires call_analysis when dialect lands — race-safe fan-in).
+- **Bedrock prompt** — `EchoIQ_echoiq_emotion_analysis` (ID `PROMPTID01`). Lambda uses `DRAFT` version to pull latest without redeploy.
+- **IAM role** — `EchoIQ_echoiq_lambda_role` attached to every Lambda.
+- **ECR repo** — `echoiq-voice-features` (for the container-based voice_features Lambda).
+
+## All deploy commands run from PowerShell at repo root
+
+### One-time setup
 ```
-User
-  ↓
-CloudFront (CDN + HTTPS)
-  ├── /*                → S3 static bucket (frontend)
-  └── /api/*  (optional) → App Runner (backend)
-
-App Runner (Docker container, FastAPI)
-  ├── Amazon Bedrock (Claude 3.5 Sonnet)
-  ├── DynamoDB (structured data)
-  └── S3 (file storage)
+python backend/lambdas/scripts/setup_ecr_and_iam.py
+python backend/lambdas/scripts/setup_s3.py
+python backend/lambdas/scripts/deploy_prompts.py
+python backend/lambdas/scripts/deploy_all.py
+python backend/lambdas/scripts/setup_triggers.py
+python backend/lambdas/scripts/setup_api_gateways.py
 ```
 
-## Why these choices
-- **App Runner** over Lambda: no cold starts, no 15-min timeout, Docker deploys in ~5 minutes, no Kubernetes to manage.
-- **S3 + CloudFront** over Amplify: simpler, no build-step surprises. `next export` produces static files we drop in S3.
-- **Bedrock** over direct Anthropic API: AWS-native, IAM auth, billing already in place through AWS credits.
-- **DynamoDB** over RDS: no connection pool management, pay-per-request pricing fits hackathon volume, SDK is straightforward.
+### Iterative deploy (what you use daily)
 
-## Pre-provisioned resources (done Day 0 — see `PREREQUISITES.md`)
-- [ ] Bedrock model access approved
-- [ ] ECR repo `hackathon-backend`
-- [ ] S3 bucket `hackathon-2026-web`
-- [ ] CloudFront distribution
-- [ ] IAM roles `HackathonBackendRole` + `HackathonAppRunnerAccessRole`
-
-## Deployment commands
-
-### First-time backend deploy
-
-1. Build + push image to ECR (run in `Git Bash` because it's Docker):
-   ```
-   docker build -t hackathon-backend backend/
-   docker tag hackathon-backend:latest <ACCOUNT>.dkr.ecr.ap-south-1.amazonaws.com/hackathon-backend:latest
-   ```
-2. ECR login (run in `CMD`):
-   ```
-   aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin <ACCOUNT>.dkr.ecr.ap-south-1.amazonaws.com
-   ```
-3. Push (run in `Git Bash`):
-   ```
-   docker push <ACCOUNT>.dkr.ecr.ap-south-1.amazonaws.com/hackathon-backend:latest
-   ```
-4. Create the App Runner service in the AWS console, pointing at the ECR image. Select `HackathonAppRunnerAccessRole` and `HackathonBackendRole`. Port `8000`. Copy the service ARN into `infrastructure/aws_config.json`.
-
-### Subsequent backend deploys
-
-Run in `PowerShell` from project root:
+Deploy all 9 Lambdas:
 ```
-python infrastructure/deploy_backend.py
+python backend/lambdas/scripts/deploy_all.py
 ```
-This builds, pushes, and triggers a new App Runner deployment.
 
-### Frontend deploy
-
-Run in `PowerShell` from project root:
+Deploy a subset (substring match on name or dir):
 ```
-python infrastructure/deploy_frontend.py
+python backend/lambdas/scripts/deploy_all.py transcription dialect
+python backend/lambdas/scripts/deploy_all.py call_analysis
 ```
-This runs `pnpm build`, syncs `frontend/out/` to S3, and invalidates CloudFront.
 
-## Environment variables injected into App Runner
-
-| Name | Purpose | Example |
-|---|---|---|
-| `REGION` | AWS region (never use `AWS_REGION` — reserved) | `ap-south-1` |
-| `BEDROCK_MODEL_ID` | Which Claude model to use | `anthropic.claude-3-5-sonnet-20241022-v2:0` |
-| `DYNAMO_TABLE` | DynamoDB table name | `hackathon-data` |
-| `S3_BUCKET` | S3 bucket for user uploads | `hackathon-2026-uploads` |
-| `CORS_ORIGINS` | Allowed frontend origins | `https://d111abc.cloudfront.net` |
-| `ANTHROPIC_API_KEY` | Fallback if Bedrock fails | (optional) |
-
-## Teardown after hackathon
-
-Don't leave App Runner running — it's not free tier.
+Deploy Bedrock prompt only (after editing `backend/lambdas/config/prompts/fraud-analysis-prompt.json`):
 ```
-python infrastructure/deploy_backend.py --teardown
-python infrastructure/deploy_frontend.py --teardown
+python backend/lambdas/scripts/deploy_prompts.py
 ```
-Or delete the services manually in the AWS console.
+
+Rewire triggers (after editing `setup_triggers.py`):
+```
+python backend/lambdas/scripts/setup_triggers.py
+```
+
+### No-IAM-drift on update
+
+`deploy_all.py`'s UPDATE path explicitly does NOT touch IAM roles. Roles are assigned once at creation by `setup_ecr_and_iam.py` and never rebound.
+
+### Zip packaging with pip-vendored deps
+
+Any Lambda dir containing a `requirements.txt` has its deps vendored into the zip at deploy time via `pip install --platform manylinux2014_x86_64 --python-version 3.11 --only-binary=:all:`. Currently only `gemini-transcription-fraud-analysis/` and `dialect-demographics/` have one (both pin `google-genai` + `openai`). Other Lambdas ship source-only, zip unchanged vs. before.
+
+## Env vars (`backend/.env` — git-ignored)
+
+| Group | Vars |
+|---|---|
+| AWS | `REGION`, `AWS_ACCOUNT_ID`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LAMBDA_ROLE_ARN`, `S3_BUCKET` |
+| Gemini primary | `GEMINI_API_KEY`, `GEMINI_MODEL_PRO`, `GEMINI_MODEL_FLASH`, `GEMINI_MODEL_FLASH_LITE` |
+| Gemini stable fallback | `GEMINI_MODEL_PRO_STABLE`, `GEMINI_MODEL_FLASH_STABLE` |
+| OpenAI primary | `OPENAI_API_KEY`, `OPENAI_MODEL_AUDIO`, `OPENAI_MODEL_TEXT` |
+| OpenAI stable fallback | `OPENAI_MODEL_AUDIO_STABLE`, `OPENAI_MODEL_TEXT_STABLE` |
+| Bedrock | `BEDROCK_MODEL_ID`, `BEDROCK_EMOTION_PROMPT_ARN`, `BEDROCK_EMOTION_PROMPT_VERSION` |
+
+`AWS_REGION` is a reserved Lambda env key — we use `REGION` instead.
+
+## Utility scripts
+
+| Script | Purpose |
+|---|---|
+| `list_openai_models.py` | Lists OpenAI models available to your key, grouped by audio-capable / realtime / text / other. Used once to pick `OPENAI_MODEL_*` values. |
+| `download_s3.py` | Interactive S3 browser — download by prefix, by filename/alert_id, or delete by alert_id(s). Points at `echoiq-demo-bucket`. |
+| `clear_logs.py` | Wipes CloudWatch log groups for the Lambdas. |
+| `tail.py` / `logs.py` | Tail log groups without needing the full CloudWatch console. |
+| `batch_upload.py` | Bulk seed audio into `audio/` for testing. |
+
+## Deployment patterns to avoid
+
+- **Never** run `aws` CLI directly from WSL — not installed there. Use CMD one-liners or boto3 scripts from PowerShell.
+- **Never** commit `backend/.env` — it contains the API keys and AWS access keys.
+- **Never** set `AWS_REGION` as a Lambda env var — reserved, throws `InvalidParameterValueException`.
+- **Never** bypass `deploy_all.py` with `aws lambda update-function-configuration` — you'll break the strict-env-var contract (Lambdas `os.environ["KEY"]` on every startup).

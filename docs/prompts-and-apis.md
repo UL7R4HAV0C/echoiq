@@ -360,7 +360,7 @@ Same shape as the per-model schema above, with consensus values applied.
 | Prompt ARN | `arn:aws:bedrock:ap-south-1:123456789012:prompt/PROMPTID01` |
 | Version | `DRAFT` — mutable; Lambdas always fetch the latest edit without redeploy |
 | Source-of-truth JSON | `backend/lambdas/config/prompts/fraud-analysis-prompt.json` |
-| Inference config | `{"temperature": 0, "maxTokens": 16384}` in the prompt resource; Lambda also sends `{"temperature": 0.3, "maxTokens": 16384}` via Converse (the Converse override wins) |
+| Inference config | Lambda sends `{"maxTokens": 16384}` via Converse. `temperature` is **not** supported by Claude Opus 4.7 — the model rejects the field with `ValidationException: 'temperature' is deprecated for this model`. The prompt resource may still define `temperature` for older models, but the Lambda must not send it for Opus 4.7. |
 | API used | `bedrock-agent:GetPrompt` to fetch template + `bedrock-runtime:Converse` to invoke |
 
 ### Template variables (all 8 required, interpolated by the Lambda before sending)
@@ -404,8 +404,17 @@ You are analysing a debt-collections call between a collections agent and a borr
 - Ground every judgement in what was said or observed — no fabrication.
 - If translation_en is provided, analyse the English version; the native-script transcription is there for audit only.
 - Do NOT use demographics as a basis for emotion labels. Demographics is context for tone, not input to classification.
-- `distress_escalation` = true iff any borrower turn has probabilities[Distress] + probabilities[Hostility] > 0.80.
+- Do NOT compute `distress_escalation` yourself. The Lambda sets it deterministically from per-turn Distress probabilities after you return.
 - Output raw JSON only. No markdown fences.
+
+## Demographic confidence trajectory
+
+Produce exactly 5 checkpoints corresponding to the borrower's progress through the call: turn 0, ~25%, ~50%, ~75%, and final. At each checkpoint, for each of the 5 demographic dimensions, state the confidence level the model could reasonably have given ONLY the evidence heard up to and including that turn.
+
+- Confidence values: `low | medium | high`.
+- Monotonicity is not required — if a turn contradicts earlier evidence, confidence can drop.
+- The final checkpoint's confidences should match the final `demographics` input values.
+- Include a short `note` describing the specific evidence that moved confidence at that checkpoint (e.g. "borrower said 'Pune' — region confidence jumps").
 
 ## Output schema
 
@@ -428,9 +437,22 @@ You are analysing a debt-collections call between a collections agent and a borr
     "narrative": "<2-4 sentence post-call narrative>",
     "coaching_flags": ["<short actionable flag strings>"],
     "overall_sentiment": "Positive | Negative | Neutral | Mixed",
-    "distress_escalation": <true | false>
+    "demographic_confidence_trajectory": [
+      {
+        "at_turn_index": 0,
+        "timestamp": "MM:SS",
+        "age_bracket": "low | medium | high",
+        "gender":      "low | medium | high",
+        "education":   "low | medium | high",
+        "urban_rural": "low | medium | high",
+        "region":      "low | medium | high",
+        "note": "<short evidence note>"
+      }
+    ]
   }
 }
+
+The `demographic_confidence_trajectory` array MUST contain exactly 5 entries, ordered by `at_turn_index` ascending.
 
 ## Inputs
 
@@ -476,7 +498,10 @@ Return ONLY the raw JSON object matching the schema above.
 | `summary.narrative` | string | 2–4 sentences |
 | `summary.coaching_flags` | string[] | Short actionable flag strings; empty list allowed |
 | `summary.overall_sentiment` | string | Exactly one of: `Positive`, `Negative`, `Neutral`, `Mixed` |
-| `summary.distress_escalation` | boolean | `true` iff any `turn.probabilities.Distress + turn.probabilities.Hostility > 0.80` |
+| `summary.demographic_confidence_trajectory` | object[] | Exactly 5 entries, ordered by `at_turn_index` ascending. Each entry has `at_turn_index`, `timestamp`, 5 dim-level confidence fields (`age_bracket`, `gender`, `education`, `urban_rural`, `region` — each `low`/`medium`/`high`), and a short `note`. |
+| `summary.distress_escalation` | boolean | **Not emitted by Claude.** Set by the Lambda after Claude returns — see "Post-Claude augmentation" below. |
+| `summary.supervisor_alert` | object? | **Lambda-added.** Present only when escalation triggered. Shape: `{ turn_index, timestamp, distress_score, reason }`. |
+| `turns[].distress_flag` | boolean? | **Lambda-added.** `true` only on turns where `probabilities.Distress >= DISTRESS_THRESHOLD` (default 0.80). |
 
 ### Post-Claude augmentation (`call_analysis` Lambda)
 
@@ -495,6 +520,8 @@ After Claude responds, the Lambda walks `turns[]` and appends a rule-based `agen
 | `Resignation` | Last-chance re-engagement. Offer a concrete path. |
 | `Deception` | Flag for supervisor review. Do not confront directly. |
 | (anything else) | Continue professionally. |
+
+**Distress escalation (deterministic, Lambda-side).** After `agent_guidance` is appended, the Lambda scans every turn's `probabilities.Distress`. Threshold is read from `DISTRESS_THRESHOLD` env var (default `0.80`). For each turn crossing the threshold, `distress_flag: true` is written onto that turn. The first crossing populates `summary.supervisor_alert` with `{ turn_index, timestamp, distress_score, reason }`. `summary.distress_escalation` is set to `true` if any turn crossed, else `false`. This is PS "Bonus Challenge — distress escalation alert". Threshold is Lambda-tunable without a prompt redeploy.
 
 Final per-turn shape in `call_analysis/<base>.json`:
 
@@ -775,7 +802,7 @@ All endpoints are pure GETs (no body). CORS-permissive. All return `application/
 
 ### `GET /results/{alert_id}` → `EchoIQ_get_results`
 
-Transcription-only (no analysis). Internal fields (`o_transcription`, `translation_en`, `language_code`) are stripped before returning; `audio_url` added.
+Transcription-only (no analysis). Internal fields (`o_transcription`, `translation_en`, `language_code`) are stripped before returning; `audio_url` + `cleaned_audio_url` added.
 
 #### 200 Response
 
@@ -790,9 +817,12 @@ Transcription-only (no analysis). Internal fields (`o_transcription`, `translati
   "transcription": {
     "segments": [ /* §1.2 — speaker/text/start_time/end_time/(optional audio_flag) */ ]
   },
-  "audio_url": "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio/EFM-9978-17__OUT-2026-03-15-002.mp3"
+  "audio_url":         "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio/EFM-9978-17__OUT-2026-03-15-002.mp3",
+  "cleaned_audio_url": "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio_cleaned/EFM-9978-17__OUT-2026-03-15-002.wav"
 }
 ```
+
+**`cleaned_audio_url`** is a 16 kHz mono WAV written by `voice_features` (librosa noise-reduce + resample + normalize). Returned as `null` if the cleaned file doesn't exist yet (voice_features hasn't run or failed). Extension is always `.wav` regardless of original upload format.
 
 #### Error responses
 
@@ -810,7 +840,7 @@ Transcription-only (no analysis). Internal fields (`o_transcription`, `translati
 
 ### `GET /analysis/{alert_id}` → `EchoIQ_get_results`
 
-Full `call_analysis/<base>.json` payload (see §2.6) plus `audio_url`.
+Full `call_analysis/<base>.json` payload (see §2.6) plus `audio_url` + `cleaned_audio_url`.
 
 #### 200 Response
 
@@ -827,9 +857,12 @@ Full `call_analysis/<base>.json` payload (see §2.6) plus `audio_url`.
     "turns":   [ /* §1.5 turns, each with agent_guidance appended */ ],
     "summary": { /* §1.5 summary */ }
   },
-  "audio_url": "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio/EFM-9978-17__OUT-2026-03-15-002.mp3"
+  "audio_url":         "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio/EFM-9978-17__OUT-2026-03-15-002.mp3",
+  "cleaned_audio_url": "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio_cleaned/EFM-9978-17__OUT-2026-03-15-002.wav"
 }
 ```
+
+`cleaned_audio_url` is `null` if the cleaned WAV hasn't been produced (voice_features missing or failed). See `/results/{alert_id}` note for details.
 
 #### Error responses
 
@@ -843,16 +876,25 @@ Full `call_analysis/<base>.json` payload (see §2.6) plus `audio_url`.
 
 ### `GET /full/{alert_id}` → `EchoIQ_get_full`
 
-Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_analysis/` into a single JSON. Designed for polling: `analysis`, `dialect`, `demographics` are `null` when the `call_analysis/` file hasn't been written yet; metadata fields are only present if `metadata/<base>.json` exists.
+Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_analysis/` into a single JSON, plus two audio URLs. Designed for polling:
+
+- `audio_url` — the original uploaded recording (always present)
+- `cleaned_audio_url` — 16 kHz mono WAV from `voice_features` librosa cleanup. `null` until `audio_cleaned/<base>.wav` exists
+- `analysis`, `dialect`, `demographics` — `null` until `call_analysis/<base>.json` has been written
+- `analysis.summary.demographic_confidence_trajectory` — 5-checkpoint array covering PS bonus "confidence rising turn-by-turn"
+- `analysis.summary.distress_escalation` + `analysis.summary.supervisor_alert` — PS bonus distress-trigger, computed Lambda-side (threshold default 0.80 on `probabilities.Distress`)
+- `analysis.turns[].distress_flag` — optional marker on turns that crossed the threshold
+- metadata fields — only present if `metadata/<base>.json` exists
 
 #### 200 Response
 
 ```json
 {
-  "alert_id":       "EFM-9978-17",
-  "file_name":      "OUT-2026-03-15-002.mp3",
-  "total_duration": "03:42",
-  "audio_url":      "https://…",
+  "alert_id":          "EFM-9978-17",
+  "file_name":         "OUT-2026-03-15-002.mp3",
+  "total_duration":    "03:42",
+  "audio_url":         "https://…/audio/EFM-9978-17__OUT-2026-03-15-002.mp3",
+  "cleaned_audio_url": "https://…/audio_cleaned/EFM-9978-17__OUT-2026-03-15-002.wav" | null,
 
   // --- metadata fields (only present if metadata/<base>.json exists, any subset) ---
   "call_type":           "OUTBOUND",

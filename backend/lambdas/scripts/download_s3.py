@@ -25,13 +25,16 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
 
 REGION = "ap-south-1"
-BUCKET = "cn-fraud-analysis"
+BUCKET = "echoiq-demo-bucket"
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DOWNLOAD_DIR = os.path.join(PROJECT_ROOT, "s3-download")
 
 # All known S3 prefixes to search when using file mode
-ALL_PREFIXES = ["audio", "transcriptions", "call_analysis", "compliance"]
+ALL_PREFIXES = [
+    "audio", "audio_cleaned", "transcriptions", "voice_features",
+    "dialect_demographics", "call_analysis", "metadata", "fusion",
+]
 
 s3 = boto3.client("s3", region_name=REGION)
 
@@ -223,7 +226,7 @@ def delete_by_alert_ids():
         print("  No valid alert IDs. Exiting.")
         return
 
-    search_prefixes = ALL_PREFIXES + ["transcriptions_regional"]
+    search_prefixes = ALL_PREFIXES
 
     print(f"\n  Searching for {len(alert_ids)} alert ID(s) across {len(search_prefixes)} prefixes...")
 

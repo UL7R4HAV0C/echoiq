@@ -5,6 +5,7 @@ Pro and Flash in sequence, computes consensus, writes JSON to dialect_demographi
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import tempfile
@@ -15,19 +16,36 @@ from collections import Counter
 import boto3
 from google import genai
 from google.genai import types
+from openai import OpenAI
 
 AWS_REGION          = os.environ["AWS_REGION"]
 S3_BUCKET           = os.environ["S3_BUCKET"]
 AUDIO_PREFIX        = os.environ["AUDIO_PREFIX"]
 TRX_PREFIX          = os.environ["TRX_PREFIX"]
 OUTPUT_PREFIX       = os.environ["OUTPUT_PREFIX"]
-GEMINI_API_KEY      = os.environ["GEMINI_API_KEY"]
-GEMINI_MODEL_PRO    = os.environ["GEMINI_MODEL_PRO"]
-GEMINI_MODEL_FLASH  = os.environ["GEMINI_MODEL_FLASH"]
-MAX_RETRIES         = int(os.environ.get("MAX_RETRIES", "3"))
+GEMINI_API_KEY            = os.environ["GEMINI_API_KEY"]
+GEMINI_MODEL_PRO          = os.environ["GEMINI_MODEL_PRO"]
+GEMINI_MODEL_FLASH        = os.environ["GEMINI_MODEL_FLASH"]
+GEMINI_MODEL_PRO_STABLE   = os.environ["GEMINI_MODEL_PRO_STABLE"]
+GEMINI_MODEL_FLASH_STABLE = os.environ["GEMINI_MODEL_FLASH_STABLE"]
+OPENAI_API_KEY            = os.environ["OPENAI_API_KEY"]
+OPENAI_MODEL_AUDIO        = os.environ["OPENAI_MODEL_AUDIO"]
+OPENAI_MODEL_AUDIO_STABLE = os.environ["OPENAI_MODEL_AUDIO_STABLE"]
+MAX_RETRIES               = int(os.environ.get("MAX_RETRIES", "3"))
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
 _client = genai.Client(api_key=GEMINI_API_KEY)
+_openai = OpenAI(api_key=OPENAI_API_KEY)
+
+
+def _audio_tiers(gemini_primary: str, gemini_stable: str) -> list:
+    """Build a 4-tier audio fallback chain. OpenAI uses the same audio model at both tiers."""
+    return [
+        ("gemini", gemini_primary,           2),
+        ("openai", OPENAI_MODEL_AUDIO,       2),
+        ("gemini", gemini_stable,            1),
+        ("openai", OPENAI_MODEL_AUDIO_STABLE, 1),
+    ]
 
 
 DIALECT_GROUPS = [
@@ -96,9 +114,14 @@ Dimensions:
 
 
 def lambda_handler(event, context):
-    for record in event.get("Records", []):
-        key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
+    print("Received event:", json.dumps(event))
+    keys = _extract_keys(event)
+    if not keys:
+        print("SKIP:NO_KEYS_IN_EVENT")
+        return {"statusCode": 200}
+    for key in keys:
         if not key.startswith(TRX_PREFIX) or not key.endswith(".json"):
+            print(f"SKIP key={key} — not a transcription JSON")
             continue
         try:
             process_file(key)
@@ -106,6 +129,20 @@ def lambda_handler(event, context):
             print(f"ERROR key={key} error={e}")
             raise
     return {"statusCode": 200}
+
+
+def _extract_keys(event):
+    """Handle both S3-direct and EventBridge S3 event shapes."""
+    keys = []
+    for record in event.get("Records", []):
+        k = record.get("s3", {}).get("object", {}).get("key")
+        if k:
+            keys.append(urllib.parse.unquote_plus(k))
+    detail = event.get("detail") or {}
+    k = detail.get("object", {}).get("key")
+    if k:
+        keys.append(urllib.parse.unquote_plus(k))
+    return keys
 
 
 def _base_name(key: str) -> str:
@@ -143,8 +180,10 @@ def process_file(trx_key: str) -> None:
     prompt = build_prompt()
 
     try:
-        flash_out = _call_gemini(GEMINI_MODEL_FLASH, uploaded, prompt)
-        pro_out = _call_gemini(GEMINI_MODEL_PRO, uploaded, prompt)
+        flash_tiers = _audio_tiers(GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_STABLE)
+        pro_tiers   = _audio_tiers(GEMINI_MODEL_PRO, GEMINI_MODEL_PRO_STABLE)
+        flash_out = _call_llm(flash_tiers, prompt, uploaded, local, ext)
+        pro_out   = _call_llm(pro_tiers, prompt, uploaded, local, ext)
     finally:
         try:
             _client.files.delete(name=uploaded.name)
@@ -173,22 +212,44 @@ def _find_audio_key(base: str) -> str | None:
     return None
 
 
-def _call_gemini(model: str, file_obj, prompt: str) -> dict:
+def _call_llm(tiers: list, prompt: str, file_obj, local_path: str, audio_format: str) -> dict:
+    """Walk tier list (provider, model, attempts) until success."""
     last_err: Exception | None = None
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            resp = _client.models.generate_content(
-                model=model,
-                contents=[file_obj, prompt],
-                config=types.GenerateContentConfig(temperature=0),
-            )
-            text = (resp.text or "").strip()
-            return _strip_and_parse(text)
-        except Exception as e:
-            last_err = e
-            if attempt < MAX_RETRIES:
-                time.sleep(5 * attempt)
-    raise RuntimeError(f"Gemini {model} failed after {MAX_RETRIES}: {last_err}")
+    for provider, model, attempts in tiers:
+        for attempt in range(1, attempts + 1):
+            try:
+                if provider == "gemini":
+                    resp = _client.models.generate_content(
+                        model=model,
+                        contents=[file_obj, prompt],
+                        config=types.GenerateContentConfig(temperature=0),
+                    )
+                    text = (resp.text or "").strip()
+                else:  # openai
+                    audio_b64 = base64.b64encode(open(local_path, "rb").read()).decode()
+                    resp = _openai.chat.completions.create(
+                        model=model,
+                        modalities=["text"],
+                        messages=[{
+                            "role": "user",
+                            "content": [
+                                {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
+                                {"type": "text", "text": prompt},
+                            ],
+                        }],
+                    )
+                    text = (resp.choices[0].message.content or "").strip()
+                result = _strip_and_parse(text)
+                print(f"LLM_SUCCESS provider={provider} model={model} attempt={attempt}")
+                return result
+            except Exception as e:
+                last_err = e
+                print(f"LLM_ERROR provider={provider} model={model} attempt={attempt}/{attempts} error={str(e)[:300]}")
+                if attempt < attempts:
+                    wait = 5 * attempt if provider == "gemini" else 10 * attempt
+                    time.sleep(wait)
+        print(f"LLM_TIER_EXHAUSTED provider={provider} model={model}")
+    raise RuntimeError(f"All tiers exhausted. last_err={last_err}")
 
 
 def _strip_and_parse(text: str) -> dict:
