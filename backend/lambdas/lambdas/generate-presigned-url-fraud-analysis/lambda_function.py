@@ -2,6 +2,7 @@ import os
 import json
 import re
 import boto3
+from botocore.config import Config
 
 AWS_REGION = os.environ["AWS_REGION"]
 S3_BUCKET = os.environ["S3_BUCKET"]
@@ -22,7 +23,14 @@ CONTENT_TYPES = {
     '.flac': 'audio/flac',
 }
 
-s3 = boto3.client("s3", region_name=AWS_REGION)
+# Regional virtual-hosted-style endpoint + sigv4 — avoids S3 307 redirect (global s3.amazonaws.com
+# endpoint resolves buckets to their region, which is not compatible with PUT requests that carry a body).
+s3 = boto3.client(
+    "s3",
+    region_name=AWS_REGION,
+    endpoint_url=f"https://s3.{AWS_REGION}.amazonaws.com",
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 
 
 def lambda_handler(event, context):
