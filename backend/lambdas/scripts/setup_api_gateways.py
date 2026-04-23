@@ -3,11 +3,28 @@
 Run from repo root (PowerShell):
   python backend/lambdas/scripts/setup_api_gateways.py
 """
+import os
 import re
+from pathlib import Path
 
 import boto3
 
+
+def _load_env():
+    env_file = Path(__file__).resolve().parent.parent.parent / ".env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env()
+
 REGION = "ap-south-1"
+ACCOUNT = os.environ["AWS_ACCOUNT_ID"]
 api = boto3.client("apigatewayv2", region_name=REGION)
 lmbd = boto3.client("lambda", region_name=REGION)
 
@@ -64,7 +81,7 @@ def upsert_api(name: str, routes: list[tuple[str, str]]) -> str:
                 StatementId=f"APIGWInvoke_{_safe(route_key)}",
                 Action="lambda:InvokeFunction",
                 Principal="apigateway.amazonaws.com",
-                SourceArn=f"arn:aws:execute-api:{REGION}:*:{api_id}/*/*",
+                SourceArn=f"arn:aws:execute-api:{REGION}:{ACCOUNT}:{api_id}/*/*",
             )
         except lmbd.exceptions.ResourceConflictException:
             pass
