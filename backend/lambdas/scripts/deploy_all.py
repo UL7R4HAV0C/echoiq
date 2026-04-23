@@ -1,0 +1,208 @@
+"""Create or update all 9 EchoIQ Lambdas with EchoIQ_ prefix, env vars, IAM role.
+
+Reads from backend/.env: LAMBDA_ROLE_ARN, AWS_ACCOUNT_ID, GEMINI_API_KEY, GEMINI_MODEL_PRO,
+GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_LITE, BEDROCK_EMOTION_PROMPT_ARN, BEDROCK_EMOTION_PROMPT_VERSION,
+BEDROCK_MODEL_ID.
+
+Run from repo root (PowerShell):
+  python backend/lambdas/scripts/deploy_all.py
+"""
+import io
+import os
+import zipfile
+from pathlib import Path
+
+import boto3
+
+REGION = "ap-south-1"
+BUCKET = "echoiq-demo-bucket"
+
+
+def _load_env():
+    """Load backend/.env into os.environ if present."""
+    env_file = Path(__file__).resolve().parent.parent.parent / ".env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env()
+
+ROLE_ARN = os.environ["LAMBDA_ROLE_ARN"]
+ACCOUNT = os.environ["AWS_ACCOUNT_ID"]
+
+lmbd = boto3.client("lambda", region_name=REGION)
+
+LAMBDAS_DIR = Path(__file__).resolve().parent.parent / "lambdas"
+
+COMMON_ENV = {
+    "REGION": REGION,  # AWS_REGION is auto-provided by Lambda; REGION is for API Lambdas that read it explicitly
+    "S3_BUCKET": BUCKET,
+    "MAX_RETRIES": "3",
+}
+
+
+def zip_dir(path: Path) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in path.rglob("*"):
+            if f.is_file() and "__pycache__" not in str(f):
+                zf.write(f, f.relative_to(path))
+    return buf.getvalue()
+
+
+CONFIGS = [
+    {
+        "name": "EchoIQ_receive_and_upload",
+        "dir": "receive-and-upload-fraud-analysis",
+        "type": "zip",
+        "env": {"S3_INPUT_PREFIX": "audio/", "METADATA_PREFIX": "metadata/"},
+        "timeout": 60,
+    },
+    {
+        "name": "EchoIQ_presigned_url",
+        "dir": "generate-presigned-url-fraud-analysis",
+        "type": "zip",
+        "env": {"S3_INPUT_PREFIX": "audio/", "URL_EXPIRY": "900"},
+        "timeout": 30,
+    },
+    {
+        "name": "EchoIQ_gemini_transcription",
+        "dir": "gemini-transcription-fraud-analysis",
+        "type": "zip",
+        "env": {
+            "S3_INPUT_PREFIX": "audio/",
+            "OUTPUT_PREFIX": "transcriptions/",
+            "GEMINI_API_KEY": os.environ["GEMINI_API_KEY"],
+            "GEMINI_MODEL_PRO": os.environ["GEMINI_MODEL_PRO"],
+            "GEMINI_MODEL_FLASH": os.environ["GEMINI_MODEL_FLASH"],
+            "GEMINI_MODEL_FLASH_LITE": os.environ["GEMINI_MODEL_FLASH_LITE"],
+        },
+        "timeout": 900,
+        "memory": 1024,
+    },
+    {
+        "name": "EchoIQ_voice_features",
+        "dir": "voice-features",
+        "type": "container",
+        "image_uri": f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/echoiq-voice-features:latest",
+        "env": {
+            "AUDIO_PREFIX": "audio/",
+            "TRX_PREFIX": "transcriptions/",
+            "OUTPUT_PREFIX": "voice_features/",
+            "TARGET_SR": "16000",
+        },
+        "timeout": 900,
+        "memory": 3008,
+    },
+    {
+        "name": "EchoIQ_dialect_demographics",
+        "dir": "dialect-demographics",
+        "type": "zip",
+        "env": {
+            "AUDIO_PREFIX": "audio/",
+            "TRX_PREFIX": "transcriptions/",
+            "OUTPUT_PREFIX": "dialect_demographics/",
+            "GEMINI_API_KEY": os.environ["GEMINI_API_KEY"],
+            "GEMINI_MODEL_PRO": os.environ["GEMINI_MODEL_PRO"],
+            "GEMINI_MODEL_FLASH": os.environ["GEMINI_MODEL_FLASH"],
+        },
+        "timeout": 900,
+        "memory": 1024,
+    },
+    {
+        "name": "EchoIQ_call_analysis",
+        "dir": "call-analysis-fraud-analysis",
+        "type": "zip",
+        "env": {
+            "INPUT_PREFIX": "voice_features/",
+            "TRX_PREFIX": "transcriptions/",
+            "DIALECT_PREFIX": "dialect_demographics/",
+            "OUTPUT_PREFIX": "call_analysis/",
+            "PROMPT_ARN": os.environ["BEDROCK_EMOTION_PROMPT_ARN"],
+            "PROMPT_VERSION": os.environ["BEDROCK_EMOTION_PROMPT_VERSION"],
+            "BEDROCK_MODEL_ID": os.environ["BEDROCK_MODEL_ID"],
+        },
+        "timeout": 900,
+        "memory": 1024,
+    },
+    {
+        "name": "EchoIQ_get_results",
+        "dir": "get-results-fraud-analysis",
+        "type": "zip",
+        "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
+                "AUDIO_PREFIX": "audio/"},
+        "timeout": 30,
+    },
+    {
+        "name": "EchoIQ_get_full",
+        "dir": "get-full-fraud-analysis",
+        "type": "zip",
+        "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
+                "AUDIO_PREFIX": "audio/", "METADATA_PREFIX": "metadata/"},
+        "timeout": 30,
+    },
+    {
+        "name": "EchoIQ_get_list",
+        "dir": "get-list-fraud-analysis",
+        "type": "zip",
+        "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
+                "METADATA_PREFIX": "metadata/"},
+        "timeout": 60,
+        "memory": 512,
+    },
+]
+
+
+def deploy_one(cfg):
+    env = {**COMMON_ENV, **cfg["env"]}
+    timeout = cfg.get("timeout", 60)
+    memory = cfg.get("memory", 512)
+
+    try:
+        lmbd.get_function(FunctionName=cfg["name"])
+        if cfg["type"] == "container":
+            lmbd.update_function_code(FunctionName=cfg["name"], ImageUri=cfg["image_uri"])
+        else:
+            lmbd.update_function_code(
+                FunctionName=cfg["name"],
+                ZipFile=zip_dir(LAMBDAS_DIR / cfg["dir"]),
+            )
+        # update_function_code is async — wait for update before configuration
+        lmbd.get_waiter("function_updated").wait(FunctionName=cfg["name"])
+        lmbd.update_function_configuration(
+            FunctionName=cfg["name"],
+            Environment={"Variables": env},
+            Timeout=timeout,
+            MemorySize=memory,
+        )
+        print(f"UPDATED {cfg['name']}")
+    except lmbd.exceptions.ResourceNotFoundException:
+        common = dict(
+            FunctionName=cfg["name"],
+            Role=ROLE_ARN,
+            Timeout=timeout,
+            MemorySize=memory,
+            Environment={"Variables": env},
+        )
+        if cfg["type"] == "container":
+            lmbd.create_function(**common, PackageType="Image",
+                                 Code={"ImageUri": cfg["image_uri"]})
+        else:
+            lmbd.create_function(
+                **common,
+                Runtime="python3.11",
+                Handler="lambda_function.lambda_handler",
+                Code={"ZipFile": zip_dir(LAMBDAS_DIR / cfg["dir"])},
+            )
+        print(f"CREATED {cfg['name']}")
+
+
+if __name__ == "__main__":
+    for c in CONFIGS:
+        deploy_one(c)
+    print("\nAll Lambdas deployed.")
