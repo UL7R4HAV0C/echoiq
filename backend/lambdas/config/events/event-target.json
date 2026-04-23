@@ -1,0 +1,6 @@
+[
+  {
+    "Id": "enhance-and-save-target",
+    "Arn": "arn:aws:lambda:<AWS_REGION>:<ACCOUNT_ID>:function:enhance-and-save-fraud-analysis"
+  }
+]

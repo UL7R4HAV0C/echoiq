@@ -1,0 +1,58 @@
+{
+  "EventBridgeConfiguration": {},
+  "LambdaFunctionConfigurations": [
+    {
+      "Id": "TriggerGeminiTranscription",
+      "LambdaFunctionArn": "arn:aws:lambda:<AWS_REGION>:<ACCOUNT_ID>:function:gemini-transcription-fraud-analysis",
+      "Events": ["s3:ObjectCreated:*"],
+      "Filter": {
+        "Key": {
+          "FilterRules": [
+            {
+              "Name": "prefix",
+              "Value": "audio/"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Id": "TriggerFraudAnalysis",
+      "LambdaFunctionArn": "arn:aws:lambda:<AWS_REGION>:<ACCOUNT_ID>:function:call-analysis-fraud-analysis",
+      "Events": ["s3:ObjectCreated:*"],
+      "Filter": {
+        "Key": {
+          "FilterRules": [
+            {
+              "Name": "prefix",
+              "Value": "transcriptions/"
+            },
+            {
+              "Name": "suffix",
+              "Value": ".json"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Id": "TriggerRegionalAnalysis",
+      "LambdaFunctionArn": "arn:aws:lambda:<AWS_REGION>:<ACCOUNT_ID>:function:regional-analysis-fraud-analysis",
+      "Events": ["s3:ObjectCreated:*"],
+      "Filter": {
+        "Key": {
+          "FilterRules": [
+            {
+              "Name": "prefix",
+              "Value": "transcriptions_regional/"
+            },
+            {
+              "Name": "suffix",
+              "Value": ".json"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
