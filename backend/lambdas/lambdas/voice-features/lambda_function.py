@@ -5,17 +5,33 @@ resamples 8→16 kHz, normalises, denoises, runs VAD, extracts per-turn features
 """
 from __future__ import annotations
 
-import json
 import os
-import tempfile
+
+# Force numba/llvmlite caches into /tmp (Lambda's only writable FS) — must run before librosa import.
+os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/numba_cache")
+os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl_cache")
+
+import json
 import urllib.parse
 
 import boto3
-import librosa
-import noisereduce as nr
 import numpy as np
-import soundfile as sf
 import webrtcvad
+
+# Lazy-import librosa + noisereduce inside the handler — their import takes 4-8s, which blows
+# Lambda's 10s INIT ceiling. Deferring keeps cold-start under budget; first real invocation pays
+# the cost but then the warm container reuses the imports.
+_librosa = None
+_nr = None
+
+def _lazy_imports():
+    global _librosa, _nr
+    if _librosa is None:
+        import librosa as _l
+        import noisereduce as _n
+        _librosa = _l
+        _nr = _n
+    return _librosa, _nr
 
 AWS_REGION     = os.environ["AWS_REGION"]
 S3_BUCKET      = os.environ["S3_BUCKET"]
@@ -71,6 +87,7 @@ def process_file(trx_key: str) -> None:
     local = f"/tmp/{base}.{ext}"
     s3.download_file(S3_BUCKET, audio_key, local)
 
+    librosa, nr = _lazy_imports()
     y_raw, sr_raw = librosa.load(local, sr=None, mono=True)
     y, _ = librosa.load(local, sr=TARGET_SR, mono=True)
     y = librosa.util.normalize(y)
@@ -139,6 +156,7 @@ def _extract_features(y: np.ndarray, sr: int, vad: webrtcvad.Vad) -> dict:
         return {"pitch_variance": 0.0, "speech_rate": 0.0, "pause_frequency": 0.0,
                 "voice_tremor": 0.0, "volume_shift": 0.0, "silence_fraction": 1.0}
 
+    librosa, _ = _lazy_imports()
     duration_s = len(y) / sr
 
     f0 = librosa.yin(y, fmin=50, fmax=500, sr=sr)
