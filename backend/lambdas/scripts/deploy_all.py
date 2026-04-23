@@ -165,6 +165,9 @@ def deploy_one(cfg):
 
     try:
         lmbd.get_function(FunctionName=cfg["name"])
+        # UPDATE path — explicitly does NOT touch the IAM role. Role is assigned once at
+        # creation time and managed solely by setup_ecr_and_iam.py. Re-running this script
+        # never rebinds or alters role attachment → no IAM drift across deploys.
         if cfg["type"] == "container":
             lmbd.update_function_code(FunctionName=cfg["name"], ImageUri=cfg["image_uri"])
         else:
@@ -172,7 +175,6 @@ def deploy_one(cfg):
                 FunctionName=cfg["name"],
                 ZipFile=zip_dir(LAMBDAS_DIR / cfg["dir"]),
             )
-        # update_function_code is async — wait for update before configuration
         lmbd.get_waiter("function_updated").wait(FunctionName=cfg["name"])
         lmbd.update_function_configuration(
             FunctionName=cfg["name"],
