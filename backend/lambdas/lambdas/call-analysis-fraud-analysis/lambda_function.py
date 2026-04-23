@@ -1,4 +1,4 @@
-"""EchoIQ_call_analysis — Claude Opus 4.7 emotion analysis + LR fusion + agent guidance.
+"""EchoIQ_call_analysis — Claude Opus 4.7 emotion analysis + agent guidance.
 
 Triggered by S3 ObjectCreated on voice_features/. Reads matching keys from:
   transcriptions/
@@ -6,6 +6,7 @@ Triggered by S3 ObjectCreated on voice_features/. Reads matching keys from:
   dialect_demographics/
 
 If any input is missing, returns success early — Lambda will re-fire when it arrives.
+Fusion is offline-only (Phase 3 static frontend) — not used in the live path.
 """
 from __future__ import annotations
 
@@ -16,8 +17,6 @@ from typing import Any
 
 import boto3
 from botocore.config import Config
-
-from fusion_predict import fuse_turn, EMOTIONS_10
 
 AWS_REGION     = os.environ["AWS_REGION"]
 S3_BUCKET      = os.environ["S3_BUCKET"]
@@ -120,16 +119,7 @@ def process_file(key: str) -> None:
     )
 
     for turn in claude_out.get("turns", []):
-        idx = turn["turn_index"]
-        vf = next((v for v in voice_features if v.get("turn_index") == idx), None)
-        if vf is not None:
-            fused = fuse_turn(turn["probabilities"], vf)
-            if fused is not None:
-                turn["fused_probabilities"] = fused
-                top = max(fused, key=fused.get)
-                turn["fused_emotion"] = top
-                turn["fused_intensity"] = float(fused[top])
-        base_guidance = AGENT_GUIDANCE_RULES.get(turn.get("fused_emotion") or turn["emotion"], "Continue professionally.")
+        base_guidance = AGENT_GUIDANCE_RULES.get(turn.get("emotion"), "Continue professionally.")
         turn["agent_guidance"] = " ".join(base_guidance.split()[:20])
 
     result = {
