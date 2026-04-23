@@ -1,6 +1,6 @@
 # EchoIQ — Prompts & API Reference
 
-Single source of truth for every prompt the pipeline sends to Gemini / Claude, and every HTTP endpoint the frontend can call. Kept in sync with the live Lambda code in `backend/lambdas/lambdas/*`.
+Single source of truth for every prompt the pipeline sends to Gemini / Claude, and every HTTP endpoint the frontend can call. Text here is **verbatim** from the live Lambda code in `backend/lambdas/lambdas/*` — if this doc and the code disagree, the code wins.
 
 Region: `ap-south-1` · S3 bucket: `echoiq-demo-bucket` · Account: `123456789012`
 
@@ -25,289 +25,512 @@ EchoIQ_call_analysis (Claude Opus 4.7 via Bedrock)
                ▼ writes call_analysis/<base>.json
 ```
 
-All stage outputs are JSON on S3, keyed by `<alert_id>__<filename-stem>`.
+All stage outputs are JSON in S3, keyed by `<alert_id>__<filename-stem>`.
 
 ---
 
 # Part 1 — Prompts
 
-There are **5 prompts** total: 3 hardcoded Gemini prompts inside `gemini_transcription`, 1 hardcoded Gemini prompt inside `dialect_demographics`, and 1 Bedrock-managed Claude prompt.
+5 prompts total: 3 hardcoded Gemini prompts inside `gemini_transcription`, 1 hardcoded Gemini prompt inside `dialect_demographics`, and 1 Bedrock-managed Claude prompt.
 
-## 1.1 Gemini — Call 1: Audio Signals (collections framing)
+Every prompt requests raw JSON output with no markdown fences. Parsers in all Lambdas fall back to substring-matching `{ … }` if fences leak through.
 
-**Lambda:** `EchoIQ_gemini_transcription`
-**Model:** `GEMINI_MODEL_FLASH`
-**File ref:** `backend/lambdas/lambdas/gemini-transcription-fraud-analysis/lambda_function.py` → `get_communication_quality()`
-**Input:** raw audio (Gemini File API URI) + prompt text
-**Purpose:** paralinguistic signals only — things the transcript cannot capture (interruptions, stress, background voices, emotional cues, tone shifts).
+---
 
-### Prompt body (abbreviated — full text in source)
+## 1.1 Gemini — Call 1: Audio Signals
 
-> You are analysing a recorded Indian debt-collections call between a collections agent and a borrower.
->
-> Report ONLY audio signals that cannot be derived from the transcript text. Do not make emotion judgements — downstream models do that.
->
-> ## Signal categories — evaluate ONLY these seven:
-> CALL CLARITY · AGENT INTERRUPTIONS · CUSTOMER INTERRUPTIONS · BACKGROUND VOICES · CUSTOMER STRESS · RESPONSE LATENCY · EMOTIONAL AUDIO CUES · TONE SHIFTS
->
-> Return ONLY a raw JSON object — no markdown.
+| Field | Value |
+|---|---|
+| Lambda | `EchoIQ_gemini_transcription` |
+| Model env var | `GEMINI_MODEL_FLASH` |
+| Source function | `get_communication_quality()` in `backend/lambdas/lambdas/gemini-transcription-fraud-analysis/lambda_function.py` |
+| Audio input | Gemini File API URI (audio uploaded once per call, reused across Calls 1–2) |
+| `generationConfig` | `{"temperature": 0}` |
 
-### Output schema
+### Prompt (verbatim)
 
-```json
+```
+You are analysing a recorded Indian debt-collections call between a collections agent and a borrower.
+
+## Context
+The agent is asking the borrower about overdue payment on a loan or credit-card account. Emotional tone matters: the borrower may be distressed, evasive, hostile, cooperative, ashamed, confused, or resigned.
+
+## Your role
+Report ONLY audio signals that cannot be derived from the transcript text. Do not make emotion judgements — downstream models do that. You flag paralinguistic cues with timestamps.
+
+## Signal categories — evaluate ONLY these seven:
+
+CALL CLARITY: Overall audio quality.
+
+AGENT INTERRUPTIONS: Integer count — agent cuts off borrower mid-sentence.
+
+CUSTOMER INTERRUPTIONS: Integer count — borrower cuts off agent mid-sentence.
+
+BACKGROUND VOICES: true only if a third-party voice is clearly audible in the background, especially when timed to coach the borrower's answers. Do NOT flag ambient TV/radio or an acknowledged family helper.
+
+CUSTOMER STRESS: Overall borrower voice stress level. Distress is common on collections calls — calm is normal; mild is expected; high is a noteworthy signal.
+
+RESPONSE LATENCY: A 3+ second pause before the borrower answers a direct question. Skip pauses where the borrower said they were checking a document.
+
+EMOTIONAL AUDIO CUES: crying, sighing, nervous laughter, loud exhalations — include timestamp range and exact audible words if any.
+
+TONE SHIFTS: major emotional transitions in the borrower (calm→agitated, cooperative→resigned). Include timestamp range and a 1-sentence description.
+
+## Output
+Return ONLY a raw JSON object — no markdown, no extra text.
 {
   "callClarity": "Clear | Moderate | Poor",
-  "agentInterruptions": 0,
-  "customerInterruptions": 0,
-  "backgroundVoices": false,
+  "agentInterruptions": <integer>,
+  "customerInterruptions": <integer>,
+  "backgroundVoices": <true | false>,
   "customerStress": "calm | mild | high",
   "responseLatencyRisk": "none | low | high",
-  "emotionalAudioCues": "null, or short string e.g. 'crying at 01:45'",
+  "emotionalAudioCues": "null, or short string with timestamp+cue (e.g. 'crying at 01:45')",
   "toneShifts": "null, or short string describing transition with timestamp",
   "language_detected": {
-    "primary_language": "Hindi",
-    "languages_detected": ["Hindi", "English"],
-    "agent_language": "Hindi",
-    "customer_language": "Hindi",
-    "code_switching": true
+    "primary_language": "dominant language",
+    "languages_detected": ["list"],
+    "agent_language": "string",
+    "customer_language": "string",
+    "code_switching": <true | false>
   }
 }
 ```
 
+### Output JSON schema
+
+| Key | Type | Values / meaning |
+|---|---|---|
+| `callClarity` | string | `"Clear"` \| `"Moderate"` \| `"Poor"` |
+| `agentInterruptions` | integer | ≥ 0 — count of agent cut-ins mid-borrower-turn |
+| `customerInterruptions` | integer | ≥ 0 — count of borrower cut-ins mid-agent-turn |
+| `backgroundVoices` | boolean | `true` only for unacknowledged third-party voices |
+| `customerStress` | string | `"calm"` \| `"mild"` \| `"high"` |
+| `responseLatencyRisk` | string | `"none"` \| `"low"` \| `"high"` |
+| `emotionalAudioCues` | string \| `null` | Free-text cue with timestamp (e.g. `"crying at 01:45"`) or `null` |
+| `toneShifts` | string \| `null` | Free-text transition description with timestamp, or `null` |
+| `language_detected` | object | Sub-schema below |
+| `language_detected.primary_language` | string | Dominant language name (e.g. `"Hindi"`, `"English"`) |
+| `language_detected.languages_detected` | string[] | All languages heard (ordered by prominence) |
+| `language_detected.agent_language` | string | Dominant language the agent used |
+| `language_detected.customer_language` | string | Dominant language the borrower used |
+| `language_detected.code_switching` | boolean | `true` if either speaker meaningfully switched languages mid-conversation (loanwords like `UPI` don't count) |
+
+This object is stored as `transcriptions/<base>.json → communication_quality`. It may be `null` if the Gemini call failed — downstream Lambdas treat that as a soft signal absence.
+
 ---
 
-## 1.2 Gemini — Call 2: Transcription + Diarization + PII masking
+## 1.2 Gemini — Call 2: Transcription + Diarization + PII Masking
 
-**Lambda:** `EchoIQ_gemini_transcription`
-**Model:** `GEMINI_MODEL_FLASH`
-**File ref:** same Lambda → `build_transcription_prompt()` / `get_transcription()`
-**Input:** same audio file URI + the Call-1 `communication_quality` JSON
-**Purpose:** speaker-labeled transcript with timestamps, optional `audio_flag` per segment, optional `language_code` when the Call-1 signal didn't resolve a language.
+| Field | Value |
+|---|---|
+| Lambda | `EchoIQ_gemini_transcription` |
+| Model env var | `GEMINI_MODEL_FLASH` |
+| Source function | `build_transcription_prompt()` / `get_transcription()` |
+| Audio input | Same Gemini File API URI from Call 1 |
+| `generationConfig` | `{"temperature": 0}` |
 
-### Prompt highlights
+The prompt is **dynamically composed** — optional `## Task 4` and `## Task 5` blocks only appear when relevant.
 
-- Preserve original script (Devanagari, Tamil, etc.) — no transliteration
-- Speaker labels: `Agent`, `Borrower`, family roles (`son`, `daughter`, `wife`, `husband`, `father`, `mother`, `grandson`, `granddaughter`), `ivr`, `third_party`, `unknown`
-- PII masking: account → `XXXX<last 4>`, mobile → `XXXXXX<last 4>`, CIF → `CIF****`
-- **Do NOT mask:** amounts, dates, reference numbers, OTPs
-- Ambiguous amounts (hajar vs lakh) → `[amount unclear]`
-- Inaudible spans → `[inaudible]`
-- When `communication_quality` is present, annotate relevant segments with a short `audio_flag` string
+### Prompt (verbatim, with dynamic blocks marked)
 
-### Output schema
+```
+You are transcribing a recorded Indian debt-collections call.
 
-```json
+## Task 1: Transcription
+- Each continuous speaker turn = one segment.
+- Timestamps in MM:SS format.
+- Inaudible → [inaudible]. Partial audible → quote what you can hear, replace rest with [inaudible].
+- Preserve original script — Devanagari for Hindi/Marathi, Tamil script for Tamil, etc. Do NOT transliterate. Natural Hinglish code-switching is preserved.
+- Banking/loan terms stay as-is: EMI, UPI, NEFT, RTGS, OTP, KYC, cheque, khata, passbook.
+- Ambiguous monetary amounts (hajar vs lakh) → [amount unclear].
+
+## Task 2: Speaker labels
+- 'Agent' — the collections agent (introduces themselves with the lender/collections team name).
+- 'Borrower' — the account holder whose payment is overdue.
+- 'grandson' / 'granddaughter' / 'son' / 'daughter' / 'wife' / 'husband' / 'father' / 'mother' — family members.
+- 'ivr' — automated system at call start/end.
+- 'third_party' — anyone else on the line not identifiable as above.
+- 'unknown' — role cannot be determined.
+- Use the SAME label for a speaker across the whole call.
+
+## Task 3: PII masking
+- Account/khata number (10-12 digits in context) → XXXX + last 4 digits (e.g. XXXX4321)
+- Mobile/phone number (10-digit or +91) → XXXXXX + last 4 digits
+- CIF/Customer ID → CIF****
+- Do NOT mask: amounts, dates, reference numbers, OTPs.
+
+## Task 4: Audio flag annotation                 ← only appended when communication_quality (Call 1) is non-null
+Using the audio signals below, add `audio_flag` to specific segments where relevant:
+- If `responseLatencyRisk` is 'high': flag the segment where the borrower paused before answering.
+- If `emotionalAudioCues` or `toneShifts` name a timestamp: flag the nearest segment.
+- If `backgroundVoices` is true: flag the segment where the background voice is audible.
+- Keep flags short and factual. Most segments will NOT have a flag.
+
+Audio signals:
+<JSON dump of communication_quality from Call 1>
+
+## Task 5: Language detection                    ← only appended when Call 1 did not return language_detected
+Identify the primary language. Include `language_code` in the response as BCP-47 (en-IN, hi-IN, ta-IN, mr-IN, te-IN, bn-IN, gu-IN, kn-IN, ml-IN, or-IN, pa-IN).
+
+## Output
+Return ONLY a raw JSON object. No markdown.
 {
-  "language_code": "hi-IN",   // only present when Call-1 had no language_detected
+  "language_code": "en-IN",                      ← only present when Task 5 block was appended
   "transcription": {
     "segments": [
-      {
-        "speaker": "Agent",
-        "text": "Sir, yeh overdue payment ke baare mein baat kar raha hoon.",
-        "start_time": "00:00",
-        "end_time": "00:05"
-      },
-      {
-        "speaker": "Borrower",
-        "text": "Haan ji, bataiye.",
-        "start_time": "00:05",
-        "end_time": "00:08",
-        "audio_flag": "response latency before account number"  // optional
-      }
+      {"speaker": "Agent", "text": "...", "start_time": "00:00", "end_time": "00:05"}
     ]
   }
 }
+
+Return ONLY the raw JSON object.
 ```
+
+### Output JSON schema
+
+| Key | Type | Notes |
+|---|---|---|
+| `language_code` | string | Present only if the prompt included Task 5. BCP-47 code (one of: `en-IN`, `hi-IN`, `mr-IN`, `ta-IN`, `te-IN`, `bn-IN`, `gu-IN`, `kn-IN`, `ml-IN`, `or-IN`, `pa-IN`). Popped out of the result and stored separately by the Lambda. |
+| `transcription.segments` | object[] | Ordered list of speaker turns. Empty list allowed (blank audio). |
+| `transcription.segments[].speaker` | string | One of: `Agent`, `Borrower`, `grandson`, `granddaughter`, `son`, `daughter`, `wife`, `husband`, `father`, `mother`, `ivr`, `third_party`, `unknown` |
+| `transcription.segments[].text` | string | Original script (no transliteration). PII masked per Task 3. Inaudible spans → `[inaudible]`. Ambiguous amounts → `[amount unclear]`. |
+| `transcription.segments[].start_time` | string | `MM:SS` |
+| `transcription.segments[].end_time` | string | `MM:SS` |
+| `transcription.segments[].audio_flag` | string (optional) | Short factual flag from Task 4. Most segments omit this key. |
+
+The Lambda strips `language_code` out and writes the rest as `transcription` inside the final `transcriptions/<base>.json` (see §3.1).
 
 ---
 
-## 1.3 Gemini — Call 3: Translation to English (regional-language calls only)
+## 1.3 Gemini — Call 3: Translation to English (regional calls only)
 
-**Lambda:** `EchoIQ_gemini_transcription`
-**Model:** `GEMINI_MODEL_FLASH_LITE` (cheapest — text-only call)
-**File ref:** `get_translation()`
-**Input:** transcription segments list + `language_code`
-**Purpose:** per-segment English translation for downstream Claude analysis; original-script transcript preserved for audit.
+| Field | Value |
+|---|---|
+| Lambda | `EchoIQ_gemini_transcription` |
+| Model env var | `GEMINI_MODEL_FLASH_LITE` (cheapest — text-only) |
+| Source function | `get_translation()` |
+| Input | JSON dump of the segment list from Call 2 + the `language_code` |
+| `generationConfig` | `{"temperature": 0}` |
+| Skipped when | `language_code` ∉ `REGIONAL_LANGUAGE_CODES` (i.e. English-only calls) |
 
-### Prompt highlights
+### Prompt (verbatim, with `{language_code}` + `{segments_json}` interpolated)
 
-- Return SAME number of segments in SAME order
-- Each output segment keeps the original `speaker`, `start_time`, `end_time`, and `audio_flag` (if present)
-- Preserve PII masking literally: `XXXX4321` stays `XXXX4321`
-- Preserve banking terms literally: `EMI`, `UPI`, `NEFT`, `RTGS`, `OTP`, `KYC`, `khata`, `passbook`, `cheque`
-- Prioritise accuracy over fluency
-
-### Output schema
-
-```json
-{
-  "segments": [
-    {
-      "speaker": "Agent",
-      "text": "Sir, I am calling about the overdue payment.",
-      "start_time": "00:00",
-      "end_time": "00:05"
-    }
-  ]
-}
 ```
+You are translating a debt-collections call transcript from {language_code} to English.
+
+Translate each segment to accurate, literal English that preserves the exact meaning.
+Prioritise accuracy over fluency.
+
+Rules:
+- Return the SAME number of segments as the input, in the same order.
+- Each output segment must have the same speaker, start_time, end_time as the input.
+- Copy `audio_flag` from input segment to output segment if present.
+- Preserve PII masking as-is: XXXX4321 stays XXXX4321, XXXXXX5678 stays XXXXXX5678.
+- Preserve banking terms as-is: EMI, UPI, NEFT, RTGS, OTP, KYC, khata, passbook, cheque.
+- Return ONLY a raw JSON object. No markdown.
+
+Input segments:
+{segments_json}
+
+Output format: {"segments": [{"speaker": "Agent", "text": "English translation", "start_time": "00:00", "end_time": "00:05"}]}
+
+Return ONLY the raw JSON object.
+```
+
+### Output JSON schema
+
+| Key | Type | Notes |
+|---|---|---|
+| `segments` | object[] | MUST be the same length as the input. Order preserved. |
+| `segments[].speaker` | string | Copied verbatim from input |
+| `segments[].text` | string | Literal English translation; PII and banking terms preserved |
+| `segments[].start_time` | string | `MM:SS`, copied from input |
+| `segments[].end_time` | string | `MM:SS`, copied from input |
+| `segments[].audio_flag` | string (optional) | Copied from input if present |
+
+The Lambda logs `ERROR:SEGMENT_MISMATCH` if the count differs but does not retry. Stored under `translation_en` in the final JSON.
 
 ---
 
-## 1.4 Gemini — Dialect + Demographics (dual-model consensus)
+## 1.4 Gemini — Dialect + Demographics (Pro + Flash consensus)
 
-**Lambda:** `EchoIQ_dialect_demographics`
-**Models:** runs **both** `GEMINI_MODEL_FLASH` and `GEMINI_MODEL_PRO` on the same audio + prompt, then consensuses
-**File ref:** `backend/lambdas/lambdas/dialect-demographics/lambda_function.py` → `build_prompt()`
-**Input:** raw audio file URI
-**Purpose:** classify borrower dialect into 1 of 9 Indian regional groups and infer 5 demographic dimensions with confidence + disclaimer.
+| Field | Value |
+|---|---|
+| Lambda | `EchoIQ_dialect_demographics` |
+| Models | Both `GEMINI_MODEL_FLASH` **and** `GEMINI_MODEL_PRO` — called sequentially with identical inputs, then consensus'd |
+| Source function | `build_prompt()` / `_consensus()` |
+| Audio input | Own Gemini File API upload (independent of the `gemini_transcription` upload) |
+| `generationConfig` | `types.GenerateContentConfig(temperature=0)` (google-genai SDK) |
 
-### Prompt highlights
+### Disclaimer string (literal, injected into the prompt)
 
-- Analyse the **borrower** only (not the agent)
-- Pick dialect from: `Hindi_UP_Bihar`, `Hindi_Rajasthan_MP`, `Hindi_Delhi_NCR`, `Tamil_influenced`, `Telugu_influenced`, `Bengali_influenced`, `Marathi_influenced`, `Gujarati_influenced`, `Kannada_influenced`, or `unknown`
-- Every demographic dimension MUST include `value`, `confidence` (`low | medium | high`), and a verbatim `confidence_note` disclaimer
-- Disclaimer text (literal): _"Probabilistic agent guidance only — not a factual determination, never a basis for differential borrower treatment."_
+```
+Probabilistic agent guidance only — not a factual determination, never a basis for differential borrower treatment.
+```
 
-### Output schema (single model response)
+### Prompt (verbatim — built via `build_prompt()`)
 
-```json
+```
+You are analysing an Indian debt-collections call recording.
+
+Return TWO things about the BORROWER (not the agent):
+
+## Dialect classification
+Pick one of: Hindi_UP_Bihar | Hindi_Rajasthan_MP | Hindi_Delhi_NCR | Tamil_influenced | Telugu_influenced | Bengali_influenced | Marathi_influenced | Gujarati_influenced | Kannada_influenced | unknown
+
+Markers reference:
+- Hindi_UP_Bihar: Bhojpuri influence, verb-final structure, retroflex consonants
+- Hindi_Rajasthan_MP: Marwari/Malwi influence, distinct vowel patterns
+- Hindi_Delhi_NCR: urban code-switching, English-heavy Hinglish, fast pace
+- Tamil_influenced: SOV in English, retroflex consonants, distinctive rhythm
+- Telugu_influenced: formal register, vowel elongation, deliberate pacing
+- Bengali_influenced: soft consonants, rising intonation
+- Marathi_influenced: Mumbai Hindi particles, nasal vowels, fast cadence
+- Gujarati_influenced: specific politeness markers, soft consonants
+- Kannada_influenced: distinct stress pattern, formal honorifics
+
+## Demographic inference — all 5 dims, each with confidence + disclaimer
+Every dimension MUST include `value`, `confidence` (low | medium | high), and `confidence_note`.
+The confidence_note MUST be exactly:
+"Probabilistic agent guidance only — not a factual determination, never a basis for differential borrower treatment."
+
+Dimensions:
+- age_bracket:    18-25 | 26-35 | 36-50 | 50+
+- gender:         Male | Female | Uncertain
+- education:      Primary | Secondary | Graduate | Post-graduate
+- urban_rural:    Urban | Semi-urban | Rural
+- region:         State-level inference (e.g. Maharashtra, Tamil Nadu, Delhi)
+
+## Output — raw JSON only, no markdown
+
 {
   "dialect": {
     "dialect_group": "Hindi_UP_Bihar",
     "confidence": "medium",
-    "dialect_markers": ["Bhojpuri vowel shift", "retroflex consonants"],
-    "notes": "brief free-text"
+    "dialect_markers": ["list of observed markers"],
+    "notes": "brief free-text notes"
   },
   "demographics": {
-    "age_bracket":  {"value": "36-50",      "confidence": "medium", "confidence_note": "<disclaimer>"},
-    "gender":       {"value": "Male",       "confidence": "high",   "confidence_note": "<disclaimer>"},
-    "education":    {"value": "Secondary",  "confidence": "low",    "confidence_note": "<disclaimer>"},
-    "urban_rural":  {"value": "Semi-urban", "confidence": "medium", "confidence_note": "<disclaimer>"},
-    "region":       {"value": "Bihar",      "confidence": "medium", "confidence_note": "<disclaimer>"}
+    "age_bracket":  {"value": "36-50",     "confidence": "medium", "confidence_note": "<disclaimer>"},
+    "gender":       {"value": "Male",      "confidence": "high",   "confidence_note": "<disclaimer>"},
+    "education":    {"value": "Secondary", "confidence": "low",    "confidence_note": "<disclaimer>"},
+    "urban_rural":  {"value": "Semi-urban","confidence": "medium", "confidence_note": "<disclaimer>"},
+    "region":       {"value": "Bihar",     "confidence": "medium", "confidence_note": "<disclaimer>"}
   }
 }
 ```
 
-### Consensus rule (after both models respond)
+### Per-model output JSON schema (shape returned by EACH of Flash / Pro)
 
-- **`dialect_group`** — majority vote (`Counter.most_common(1)`); ties → Flash's pick
-- **`dialect_markers`** — union of both lists, sorted
-- **`confidence`** — median of the two
-- **`demographics[dim]`** — prefer Pro output per dimension; fall back to Flash if Pro missing
+| Key | Type | Values |
+|---|---|---|
+| `dialect.dialect_group` | string | One of the 9 listed groups, or `"unknown"` |
+| `dialect.confidence` | string | `"low"` \| `"medium"` \| `"high"` |
+| `dialect.dialect_markers` | string[] | List of observed phonetic / grammatical markers |
+| `dialect.notes` | string | Free-text, ≤ 1 short paragraph |
+| `demographics.<dim>.value` | string | Dimension-specific enum (see prompt) |
+| `demographics.<dim>.confidence` | string | `"low"` \| `"medium"` \| `"high"` |
+| `demographics.<dim>.confidence_note` | string | Disclaimer (verbatim) |
 
-Consensus output is what gets written to `dialect_demographics/<base>.json`.
+Dimensions `<dim>` are: `age_bracket`, `gender`, `education`, `urban_rural`, `region`.
+
+### Consensus rule (in `_consensus(flash_out, pro_out)`)
+
+- **`dialect.dialect_group`** — majority vote using `Counter.most_common(1)`. Ties → Flash's pick (Flash is the first element in the counter input).
+- **`dialect.confidence`** — median of the two confidence values using rank `{low:0, medium:1, high:2}`. With 2 values, median = element at index `len/2` = 1 → always the higher of the two.
+- **`dialect.dialect_markers`** — `sorted({flash_markers ∪ pro_markers})` (union, deduplicated, sorted).
+- **`dialect.notes`** — `" / ".join(x for x in [flash_notes, pro_notes] if x)`.
+- **`demographics[dim]`** — Pro's dimension takes precedence; fall back to Flash if Pro omits that dimension; fall back to a hardcoded `{"value": "unknown", "confidence": "low", "confidence_note": <disclaimer>}` if both omit it.
+
+### Consensus output schema (written to `dialect_demographics/<base>.json`)
+
+Same shape as the per-model schema above, with consensus values applied.
 
 ---
 
-## 1.5 Claude — EchoIQ Emotion Analysis (Bedrock Prompt Management)
+## 1.5 Claude — EchoIQ Emotion Analysis (Bedrock)
 
-**Lambda:** `EchoIQ_call_analysis`
-**Model:** `global.anthropic.claude-opus-4-7`
-**Prompt resource:** Bedrock Prompt `EchoIQ_echoiq_emotion_analysis`
-**Prompt ID:** `PROMPTID01`
-**Prompt ARN:** `arn:aws:bedrock:ap-south-1:123456789012:prompt/PROMPTID01`
-**Version:** `DRAFT` — edit the prompt in the Bedrock console or by re-running `deploy_prompts.py`; Lambdas pick up changes on next invocation, no redeploy needed
-**Source of truth:** `backend/lambdas/config/prompts/fraud-analysis-prompt.json`
-
-### Template variables (all 8 required)
-
-| Variable | Source |
+| Field | Value |
 |---|---|
-| `transcription` | `transcriptions/<base>.json` → `translation_en` (if regional) or `transcription` (else) |
-| `total_duration` | `transcriptions/<base>.json` → `total_duration` |
-| `communication_quality` | `transcriptions/<base>.json` → `communication_quality` (Gemini Call-1 output) |
-| `translation_en` | `transcriptions/<base>.json` → `translation_en` or `null` |
-| `language_code` | `transcriptions/<base>.json` → `language_code` |
-| `voice_features` | `voice_features/<base>.json` → `per_turn_features` |
-| `dialect_group` | `dialect_demographics/<base>.json` → `dialect.dialect_group` |
-| `demographics` | `dialect_demographics/<base>.json` → `demographics` |
+| Lambda | `EchoIQ_call_analysis` |
+| Model | `global.anthropic.claude-opus-4-7` |
+| Prompt resource name | `EchoIQ_echoiq_emotion_analysis` |
+| Prompt ID | `PROMPTID01` |
+| Prompt ARN | `arn:aws:bedrock:ap-south-1:123456789012:prompt/PROMPTID01` |
+| Version | `DRAFT` — mutable; Lambdas always fetch the latest edit without redeploy |
+| Source-of-truth JSON | `backend/lambdas/config/prompts/fraud-analysis-prompt.json` |
+| Inference config | `{"temperature": 0, "maxTokens": 16384}` in the prompt resource; Lambda also sends `{"temperature": 0.3, "maxTokens": 16384}` via Converse (the Converse override wins) |
+| API used | `bedrock-agent:GetPrompt` to fetch template + `bedrock-runtime:Converse` to invoke |
 
-### Prompt highlights
+### Template variables (all 8 required, interpolated by the Lambda before sending)
 
-- For **each** borrower turn, return a 10-dim probability distribution summing to 1.0 over: **Frustration, Distress, Hostility, Avoidance, Shame, Cooperation, Confusion, Relief, Resignation, Deception**
-- Use BOTH transcript text AND the per-turn voice features + audio flags to decide
-- `distress_escalation = true` iff any borrower turn has `P(Distress) + P(Hostility) > 0.80`
-- Never use demographics to label emotion (bias-guard)
-- If `translation_en` is present, analyse that; native transcript is audit-only
-- Output raw JSON only
+| Variable | Source (read from S3) | Type when filled |
+|---|---|---|
+| `transcription` | `transcriptions/<base>.json → translation_en` (if regional) else `→ transcription` | JSON-stringified object (segments list) |
+| `total_duration` | `transcriptions/<base>.json → total_duration` | string `MM:SS` |
+| `communication_quality` | `transcriptions/<base>.json → communication_quality` | JSON-stringified object or `null` |
+| `translation_en` | `transcriptions/<base>.json → translation_en` | JSON-stringified object or `null` |
+| `language_code` | `transcriptions/<base>.json → language_code` | string or `null` |
+| `voice_features` | `voice_features/<base>.json → per_turn_features` | JSON-stringified list of per-turn feature dicts |
+| `dialect_group` | `dialect_demographics/<base>.json → dialect.dialect_group` | string |
+| `demographics` | `dialect_demographics/<base>.json → demographics` | JSON-stringified object |
 
-### Output schema
+### Prompt (verbatim, with `{{…}}` placeholders filled by the Lambda)
 
-```json
+```
+## System Prompt
+
+You are analysing a debt-collections call between a collections agent and a borrower. Your job: for EACH borrower turn, return the probability distribution over these 10 emotions and produce a post-call behavioural summary.
+
+10 emotions: Frustration, Distress, Hostility, Avoidance, Shame, Cooperation, Confusion, Relief, Resignation, Deception.
+
+## Inputs you will receive
+
+1. Transcription — array of turn segments with speaker, text, start_time, end_time, optional audio_flag.
+2. Call duration — MM:SS.
+3. Communication quality — audio signals detected by Gemini (may be null).
+4. Translation to English — present only for regional-language calls (else null).
+5. Language code — BCP-47 (null for English).
+6. Voice features — per-borrower-turn array of 6 librosa numerical features: pitch_variance, speech_rate, pause_frequency, voice_tremor, volume_shift, silence_fraction.
+7. Dialect group — one of 9 groups inferred by Gemini.
+8. Demographics — 5 dimensions, each with per-dim confidence + confidence_note disclaimer.
+
+## Rules
+
+- For EACH borrower turn (speaker = "Borrower"), output a probabilities dict summing to 1.0 across all 10 emotions. Normalise if needed.
+- Return a float 0..1 `intensity` per turn (how strongly the dominant emotion is expressed).
+- Use BOTH the transcript text AND the voice_features + audio_flag on that turn to decide. E.g. high voice_tremor + hardship language in text → Distress. Low voice_tremor + dismissive text → Frustration not Distress.
+- Ground every judgement in what was said or observed — no fabrication.
+- If translation_en is provided, analyse the English version; the native-script transcription is there for audit only.
+- Do NOT use demographics as a basis for emotion labels. Demographics is context for tone, not input to classification.
+- `distress_escalation` = true iff any borrower turn has probabilities[Distress] + probabilities[Hostility] > 0.80.
+- Output raw JSON only. No markdown fences.
+
+## Output schema
+
 {
   "turns": [
     {
-      "turn_index": 3,
-      "start_time": "00:45",
-      "end_time": "01:02",
+      "turn_index": <integer — the index of this turn within the borrower-only turns list>,
+      "start_time": "MM:SS",
+      "end_time": "MM:SS",
       "probabilities": {
-        "Frustration": 0.12, "Distress": 0.58, "Hostility": 0.04, "Avoidance": 0.03,
-        "Shame": 0.08, "Cooperation": 0.06, "Confusion": 0.02, "Relief": 0.01,
-        "Resignation": 0.05, "Deception": 0.01
+        "Frustration": 0.0, "Distress": 0.0, "Hostility": 0.0, "Avoidance": 0.0, "Shame": 0.0,
+        "Cooperation": 0.0, "Confusion": 0.0, "Relief": 0.0, "Resignation": 0.0, "Deception": 0.0
       },
-      "emotion": "Distress",
-      "intensity": 0.72,
-      "rationale": "Borrower mentions medical hardship; voice tremor elevated."
+      "emotion": "<dominant label>",
+      "intensity": 0.0,
+      "rationale": "<one short sentence grounded in transcript + audio signals>"
     }
   ],
   "summary": {
-    "narrative": "2–4 sentence post-call narrative.",
-    "coaching_flags": ["Acknowledge hardship before pushing for a date"],
-    "overall_sentiment": "Negative",
-    "distress_escalation": true
+    "narrative": "<2-4 sentence post-call narrative>",
+    "coaching_flags": ["<short actionable flag strings>"],
+    "overall_sentiment": "Positive | Negative | Neutral | Mixed",
+    "distress_escalation": <true | false>
   }
 }
+
+## Inputs
+
+### Transcription (English if translation_en is non-null, else original language):
+{{transcription}}
+
+### Call duration:
+{{total_duration}}
+
+### Communication quality (audio signals):
+{{communication_quality}}
+
+### Translation to English:
+{{translation_en}}
+
+### Language code:
+{{language_code}}
+
+### Voice features (per borrower turn):
+{{voice_features}}
+
+### Dialect group:
+{{dialect_group}}
+
+### Demographics:
+{{demographics}}
+
+Return ONLY the raw JSON object matching the schema above.
 ```
 
-After Claude responds, `call_analysis` appends a rule-based `agent_guidance` string (≤20 words) to each turn based on the dominant emotion — no model call, pure lookup table:
+### Output JSON schema (Claude's raw response)
 
-| Emotion | Guidance |
+| Key | Type | Constraints |
+|---|---|---|
+| `turns` | object[] | One entry per borrower turn in the transcript (speaker == `"Borrower"`) |
+| `turns[].turn_index` | integer | Zero-based index within the borrower-only turns list (used by `call_analysis` to match against `voice_features`) |
+| `turns[].start_time` | string | `MM:SS`, copied from the source transcript turn |
+| `turns[].end_time` | string | `MM:SS` |
+| `turns[].probabilities` | object | 10 keys (exactly: `Frustration`, `Distress`, `Hostility`, `Avoidance`, `Shame`, `Cooperation`, `Confusion`, `Relief`, `Resignation`, `Deception`), each a float in `[0, 1]`; values sum to `1.0` ± ε |
+| `turns[].emotion` | string | Dominant label — one of the 10 emotions |
+| `turns[].intensity` | number | float in `[0, 1]` — how strongly the dominant emotion is expressed |
+| `turns[].rationale` | string | One short sentence grounded in transcript + audio signals |
+| `summary.narrative` | string | 2–4 sentences |
+| `summary.coaching_flags` | string[] | Short actionable flag strings; empty list allowed |
+| `summary.overall_sentiment` | string | Exactly one of: `Positive`, `Negative`, `Neutral`, `Mixed` |
+| `summary.distress_escalation` | boolean | `true` iff any `turn.probabilities.Distress + turn.probabilities.Hostility > 0.80` |
+
+### Post-Claude augmentation (`call_analysis` Lambda)
+
+After Claude responds, the Lambda walks `turns[]` and appends a rule-based `agent_guidance` field on each turn (≤ 20 words, truncated via `" ".join(base_guidance.split()[:20])`). The mapping is a static dict keyed on `turn.emotion`:
+
+| `emotion` | `agent_guidance` |
 |---|---|
-| Distress | Shift to empathy mode. Acknowledge hardship before any offer. |
-| Hostility | Stay calm. If escalation continues, flag supervisor. |
-| Frustration | Ease pressure. Offer a pause before next question. |
-| Avoidance | Change approach — stop asking, start listening. |
-| Shame | Reduce formality. Reassure this is manageable. |
-| Cooperation | Push gently toward commitment. Close now. |
-| Confusion | Simplify immediately. One question at a time. |
-| Relief | Close now. Reconfirm the commitment and end warmly. |
-| Resignation | Last-chance re-engagement. Offer a concrete path. |
-| Deception | Flag for supervisor review. Do not confront directly. |
+| `Distress` | Shift to empathy mode. Acknowledge hardship before any offer. |
+| `Hostility` | Stay calm. If escalation continues, flag supervisor. |
+| `Frustration` | Ease pressure. Offer a pause before next question. |
+| `Avoidance` | Change approach — stop asking, start listening. |
+| `Shame` | Reduce formality. Reassure this is manageable. |
+| `Cooperation` | Push gently toward commitment. Close now. |
+| `Confusion` | Simplify immediately. One question at a time. |
+| `Relief` | Close now. Reconfirm the commitment and end warmly. |
+| `Resignation` | Last-chance re-engagement. Offer a concrete path. |
+| `Deception` | Flag for supervisor review. Do not confront directly. |
+| (anything else) | Continue professionally. |
 
----
-
-# Part 2 — HTTP APIs
-
-Two HTTP API Gateways — **upload** (write path) and **results** (read path). Both are public (no auth) for the hackathon demo.
-
-| Name | Base URL |
-|---|---|
-| `EchoIQ_upload_api`  | `https://abcde12345.execute-api.ap-south-1.amazonaws.com` |
-| `EchoIQ_results_api` | `https://abcde12345.execute-api.ap-south-1.amazonaws.com` |
-
-CORS: `*` origins / `*` methods / `*` headers. Every Lambda returns `Access-Control-Allow-Origin: *` in its own headers too.
-
-File naming convention for the pipeline: **`<alert_id>__<filename>.<ext>`**. `alert_id` must match `^[a-zA-Z0-9_-]+$`. The Lambdas split on `__` to extract it.
-
----
-
-## 2.1 Upload API
-
-### `POST /upload`
-
-Upload audio as either a remote URL to fetch or base64 in the body. For files > ~6 MB, use `GET /presigned-url` instead.
-
-**Request body (JSON):**
+Final per-turn shape in `call_analysis/<base>.json`:
 
 ```json
 {
-  "alert_id": "EFM-9978-17",             // required, [a-zA-Z0-9_-]+
-  "filename": "OUT-2026-03-15-002.mp3",  // required if audio_data; optional with audio_url
-  "audio_url":  "https://example.com/recording.mp3",  // one of audio_url or audio_data
-  "audio_data": "<base64-encoded bytes>",             // one of audio_url or audio_data
+  "turn_index": 3,
+  "start_time": "00:45",
+  "end_time": "01:02",
+  "probabilities": {
+    "Frustration": 0.12, "Distress": 0.58, "Hostility": 0.04, "Avoidance": 0.03,
+    "Shame": 0.08, "Cooperation": 0.06, "Confusion": 0.02, "Relief": 0.01,
+    "Resignation": 0.05, "Deception": 0.01
+  },
+  "emotion": "Distress",
+  "intensity": 0.72,
+  "rationale": "Borrower mentions medical hardship; voice tremor elevated in this turn.",
+  "agent_guidance": "Shift to empathy mode. Acknowledge hardship before any offer."
+}
+```
 
-  // optional metadata (any subset):
+---
+
+# Part 2 — S3 stage artifacts
+
+Every pipeline stage persists its output to S3 before the next stage is triggered. The frontend / API never talks to Gemini / Claude directly — it reads these files via the Results API (Part 3).
+
+## 2.1 `audio/<alert_id>__<filename>.<ext>`
+
+Raw audio upload. `ext` ∈ `{mp3, wav, mp4, m4a, flac}`. Content-type set on upload.
+
+## 2.2 `metadata/<alert_id>__<filename-stem>.json`
+
+Optional CRM metadata captured at upload time. Any subset of:
+
+```json
+{
   "call_type": "OUTBOUND",
   "call_time": "2026-03-15T10:02:00+05:30",
   "call_id": "…",
@@ -321,7 +544,125 @@ Upload audio as either a remote URL to fetch or base64 in the body. For files > 
 }
 ```
 
-**200 Response:**
+## 2.3 `transcriptions/<base>.json` (written by `EchoIQ_gemini_transcription`)
+
+```json
+{
+  "alert_id": "EFM-9978-17",
+  "file_name": "OUT-2026-03-15-002.mp3",
+  "total_duration": "03:42",
+  "language_code": "hi-IN",
+  "speaker_count": 2,
+  "segment_count": 38,
+  "communication_quality": { /* §1.1 schema, or null on Call-1 failure */ },
+  "transcription": {
+    "segments": [ /* §1.2 schema, original script */ ]
+  },
+  "translation_en": {                       // only present for regional language calls (§1.3)
+    "segments": [ /* same shape, English text */ ]
+  }
+}
+```
+
+## 2.4 `voice_features/<base>.json` (written by `EchoIQ_voice_features`)
+
+```json
+{
+  "alert_id": "EFM-9978-17",
+  "file_name": "OUT-2026-03-15-002.mp3",
+  "preprocessing_proof": {
+    "pre_rms":  0.042,              // RMS of first 2s of raw audio (pre-denoise)
+    "post_rms": 0.031,              // RMS of first 2s of cleaned audio (post-denoise)
+    "sample_rate_raw": 8000,        // original file sample rate
+    "sample_rate_clean": 16000      // TARGET_SR — what we resampled to
+  },
+  "per_turn_features": [            // one entry per speaker=="Borrower" segment
+    {
+      "turn_index": 3,              // index in the full transcript segment list (not borrower-only)
+      "pitch_variance":   18.42,    // Hz, std-dev of YIN f0 over the turn
+      "speech_rate":       3.51,    // onsets per second
+      "pause_frequency":   0.44,    // silent-run (≥300ms) count per second
+      "voice_tremor":      0.0173,  // mean relative change in YIN periods
+      "volume_shift":      0.0289,  // std-dev of per-frame RMS
+      "silence_fraction":  0.18     // fraction of VAD-silent 20ms frames in the turn
+    }
+  ]
+}
+```
+
+For turns shorter than 0.25s, all six features are hardcoded to `0.0` except `silence_fraction = 1.0`.
+
+## 2.5 `dialect_demographics/<base>.json` (written by `EchoIQ_dialect_demographics`)
+
+See §1.4 consensus output. No additional fields wrap it.
+
+## 2.6 `call_analysis/<base>.json` (written by `EchoIQ_call_analysis`)
+
+```json
+{
+  "alert_id": "EFM-9978-17",
+  "file_name": "OUT-2026-03-15-002.mp3",
+  "total_duration": "03:42",
+  "language_code": "hi-IN",
+  "communication_quality": { /* mirrored from transcriptions/ */ },
+  "dialect": { /* mirrored from dialect_demographics/ → dialect */ },
+  "demographics": { /* mirrored from dialect_demographics/ → demographics */ },
+  "analysis": {
+    "turns":   [ /* augmented Claude turns with agent_guidance (§1.5) */ ],
+    "summary": { /* Claude summary (§1.5) */ }
+  }
+}
+```
+
+## 2.7 `fusion/evaluation.json` (offline, Phase 3)
+
+Static artifact produced by the offline fusion training notebook. Exact shape defined in `docs/model-testing.md`. Read-only from the live pipeline — surfaced via `GET /fusion/evaluation`.
+
+---
+
+# Part 3 — HTTP APIs
+
+Two HTTP API Gateways — **upload** (write path) and **results** (read path). Both public (no auth) for the hackathon demo.
+
+| Name | Base URL |
+|---|---|
+| `EchoIQ_upload_api`  | `https://abcde12345.execute-api.ap-south-1.amazonaws.com` |
+| `EchoIQ_results_api` | `https://abcde12345.execute-api.ap-south-1.amazonaws.com` |
+
+CORS: `AllowOrigins: ["*"]`, `AllowMethods: ["*"]`, `AllowHeaders: ["*"]`. Every Lambda also sets `Access-Control-Allow-Origin: *` in its own response headers.
+
+File-naming convention baked into the pipeline: **`<alert_id>__<filename>.<ext>`**. `alert_id` must match `^[a-zA-Z0-9_-]+$`. The `__` double-underscore is the split token — don't use it inside either half.
+
+---
+
+## 3.1 Upload API
+
+### `POST /upload` → `EchoIQ_receive_and_upload`
+
+Upload audio as either a remote URL to fetch or base64 in the body. For files > ~6 MB, use `GET /presigned-url` instead (API Gateway's request-body cap).
+
+#### Request body (JSON)
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `alert_id` | string | yes | `^[a-zA-Z0-9_-]+$` |
+| `filename` | string | see below | Required when using `audio_data`. With `audio_url`, falls back to the URL's path basename. Must end with `.mp3`, `.wav`, `.mp4`, `.m4a`, or `.flac` once resolved. |
+| `audio_url` | string | one-of | HTTPS URL to fetch. Must resolve to ≤ 500 MB. |
+| `audio_data` | string | one-of | Base64-encoded audio bytes |
+| `call_type` | string | no | Free-text, common: `OUTBOUND` / `INBOUND` |
+| `call_time` | string | no | ISO-8601 recommended |
+| `call_id` | string | no | |
+| `customer_id` | string | no | |
+| `account_number` | string | no | |
+| `customer_mobile` | string | no | |
+| `analyst_id` | string | no | |
+| `disposition_code` | string | no | |
+| `recording_file` | string | no | |
+| `account_holder_name` | string | no | |
+
+Exactly one of `audio_url` / `audio_data` must be present.
+
+#### 200 Response
 
 ```json
 {
@@ -332,19 +673,38 @@ Upload audio as either a remote URL to fetch or base64 in the body. For files > 
 }
 ```
 
-**Errors:** `400 MISSING_ALERT_ID` · `400 INVALID_ALERT_ID` · `400 INVALID_REQUEST` · `400 UNSUPPORTED_FORMAT` · `409 DUPLICATE_ALERT_ID`.
+#### Error responses (all follow this shape)
+
+```json
+{ "success": false, "error_code": "<CODE>", "error_message": "<human-readable>" }
+```
+
+| Status | `error_code` | Cause |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | Body missing or not JSON |
+| 400 | `MISSING_ALERT_ID` | `alert_id` absent |
+| 400 | `INVALID_ALERT_ID` | Fails `[a-zA-Z0-9_-]+` regex |
+| 400 | `MISSING_FILENAME` | `audio_data` path used without `filename` |
+| 400 | `UNSUPPORTED_FORMAT` | Extension not in allowed set |
+| 400 | `MISSING_AUDIO` | Neither `audio_url` nor `audio_data` supplied |
+| 409 | `DUPLICATE_ALERT_ID` | A file already exists under `audio/<alert_id>__*` |
+| 500 | `UPLOAD_FAILED` | S3 put failed |
+| 500 | `DOWNLOAD_FAILED` | Remote `audio_url` fetch failed |
 
 ---
 
-### `GET /presigned-url`
+### `GET /presigned-url` → `EchoIQ_presigned_url`
 
-For client-side direct uploads to S3 (recommended for large files).
+Client-side direct-upload path. Recommended for files > 6 MB or when avoiding double-hop through Lambda.
 
-**Query string:**
-- `alert_id` (required) — `[a-zA-Z0-9_-]+`
-- `filename` (required) — must end with `.mp3`, `.wav`, `.mp4`, `.m4a`, or `.flac`
+#### Query string
 
-**200 Response:**
+| Param | Required | Notes |
+|---|---|---|
+| `alert_id` | yes | `^[a-zA-Z0-9_-]+$` |
+| `filename` | yes | Must end with one of `.mp3`, `.wav`, `.mp4`, `.m4a`, `.flac`. No path separators or `..`. Unsafe chars (`+`, `#`, `%`) are replaced with `-` at key-generation time. |
+
+#### 200 Response
 
 ```json
 {
@@ -357,26 +717,40 @@ For client-side direct uploads to S3 (recommended for large files).
 }
 ```
 
-**Client flow:**
+`content_type` is derived from the extension (`mp3→audio/mpeg`, `wav→audio/wav`, `mp4|m4a→audio/mp4`, `flac→audio/flac`). **The subsequent PUT must use this exact `Content-Type` header** — S3 signs against it.
+
+#### Client flow
+
 1. `GET /presigned-url?alert_id=…&filename=…` → grab `presigned_url` + `content_type`
-2. `PUT <presigned_url>` with header `Content-Type: <content_type>` and binary body — this is the actual file upload
-3. Optionally `POST /metadata/{alert_id}` to attach metadata
+2. `PUT <presigned_url>` with `Content-Type: <content_type>` and the raw file bytes as body — this is the actual file upload (goes direct to S3, not through API Gateway)
+3. Optionally `POST /metadata/{alert_id}` to attach CRM metadata
 
-Once the S3 PUT lands, the pipeline kicks off automatically (S3 event → transcription Lambda).
+The pipeline auto-starts the moment the S3 PUT lands (S3 notification → `EchoIQ_gemini_transcription`).
 
-**Errors:** `400 MISSING_ALERT_ID` · `400 INVALID_ALERT_ID` · `400 MISSING_FILENAME` · `400 INVALID_FILENAME` · `400 UNSUPPORTED_FORMAT` · `409 DUPLICATE_ALERT_ID`.
+#### Errors
+
+| Status | `error_code` | Cause |
+|---|---|---|
+| 400 | `MISSING_ALERT_ID` / `INVALID_ALERT_ID` | As above |
+| 400 | `MISSING_FILENAME` / `INVALID_FILENAME` | Missing, has `/` `\` or `..` |
+| 400 | `UNSUPPORTED_FORMAT` | Extension not allowed |
+| 409 | `DUPLICATE_ALERT_ID` | Audio already exists for this `alert_id` |
 
 ---
 
-### `POST /metadata/{alert_id}`
+### `POST /metadata/{alert_id}` → `EchoIQ_receive_and_upload`
 
-Attach metadata for a file uploaded via presigned URL (or overwrite the metadata set during `POST /upload`).
+Attach metadata for a file uploaded via presigned URL (or overwrite metadata set during `POST /upload`).
 
-**Path param:** `alert_id` — must match an already-uploaded audio file.
+#### Path param
 
-**Request body (JSON):** same optional metadata fields as `POST /upload`.
+- `alert_id` — must correspond to an already-uploaded audio file under `audio/`.
 
-**200 Response:**
+#### Request body
+
+Same optional metadata fields as `POST /upload`. At least one field required.
+
+#### 200 Response
 
 ```json
 {
@@ -386,19 +760,24 @@ Attach metadata for a file uploaded via presigned URL (or overwrite the metadata
 }
 ```
 
-**Errors:** `400 MISSING_ALERT_ID` · `400 INVALID_ALERT_ID` · `400 INVALID_REQUEST` · `404 AUDIO_NOT_FOUND`.
+#### Errors
+
+| Status | `error_code` | Cause |
+|---|---|---|
+| 400 | `INVALID_REQUEST` / `MISSING_ALERT_ID` / `INVALID_ALERT_ID` | Standard validation |
+| 404 | `AUDIO_NOT_FOUND` | No matching file in `audio/` |
 
 ---
 
-## 2.2 Results API
+## 3.2 Results API
 
-All read endpoints take no body; they're pure GETs. `alert_id` must match an existing pipeline output.
+All endpoints are pure GETs (no body). CORS-permissive. All return `application/json`.
 
-### `GET /results/{alert_id}`
+### `GET /results/{alert_id}` → `EchoIQ_get_results`
 
-Transcription only (lighter payload — no analysis). Strips internal fields (`o_transcription`, `translation_en`, `language_code`) before returning.
+Transcription-only (no analysis). Internal fields (`o_transcription`, `translation_en`, `language_code`) are stripped before returning; `audio_url` added.
 
-**200 Response:**
+#### 200 Response
 
 ```json
 {
@@ -407,23 +786,33 @@ Transcription only (lighter payload — no analysis). Strips internal fields (`o
   "total_duration": "03:42",
   "speaker_count": 2,
   "segment_count": 38,
-  "communication_quality": { /* Gemini Call-1 output, see §1.1 */ },
+  "communication_quality": { /* §1.1 schema, or null */ },
   "transcription": {
-    "segments": [ /* see §1.2 */ ]
+    "segments": [ /* §1.2 — speaker/text/start_time/end_time/(optional audio_flag) */ ]
   },
   "audio_url": "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio/EFM-9978-17__OUT-2026-03-15-002.mp3"
 }
 ```
 
-**404** if transcription not yet written.
+#### Error responses
+
+```json
+{ "error": "<message>" }
+```
+
+| Status | Message pattern |
+|---|---|
+| 400 | `alert_id is required` |
+| 404 | `Transcription not found for alert_id: <id>` |
+| 500 | `Failed to read transcription: <exception>` / `Internal error: <exception>` |
 
 ---
 
-### `GET /analysis/{alert_id}`
+### `GET /analysis/{alert_id}` → `EchoIQ_get_results`
 
-Full `call_analysis/<base>.json` output — the Claude emotion analysis + agent guidance + dialect + demographics.
+Full `call_analysis/<base>.json` payload (see §2.6) plus `audio_url`.
 
-**200 Response:**
+#### 200 Response
 
 ```json
 {
@@ -431,159 +820,177 @@ Full `call_analysis/<base>.json` output — the Claude emotion analysis + agent 
   "file_name": "OUT-2026-03-15-002.mp3",
   "total_duration": "03:42",
   "language_code": "hi-IN",
-  "communication_quality": { /* see §1.1 */ },
-  "dialect": { /* consensus, see §1.4 */ },
-  "demographics": { /* consensus, see §1.4 */ },
+  "communication_quality": { /* §1.1 */ },
+  "dialect": { /* §1.4 consensus */ },
+  "demographics": { /* §1.4 consensus */ },
   "analysis": {
-    "turns": [
-      {
-        "turn_index": 3,
-        "start_time": "00:45",
-        "end_time": "01:02",
-        "probabilities": { /* 10 emotions */ },
-        "emotion": "Distress",
-        "intensity": 0.72,
-        "rationale": "…",
-        "agent_guidance": "Shift to empathy mode. Acknowledge hardship before any offer."
-      }
-    ],
-    "summary": { /* see §1.5 */ }
+    "turns":   [ /* §1.5 turns, each with agent_guidance appended */ ],
+    "summary": { /* §1.5 summary */ }
   },
   "audio_url": "https://echoiq-demo-bucket.s3.ap-south-1.amazonaws.com/audio/EFM-9978-17__OUT-2026-03-15-002.mp3"
 }
 ```
 
-**404** if analysis not yet written.
+#### Error responses
+
+| Status | Body |
+|---|---|
+| 400 | `{"error":"alert_id is required"}` |
+| 404 | `{"error":"Analysis not found for alert_id: <id>"}` |
+| 500 | `{"error":"Failed to read analysis: …"}` |
 
 ---
 
-### `GET /full/{alert_id}`
+### `GET /full/{alert_id}` → `EchoIQ_get_full`
 
-Everything merged into one payload for the dashboard: metadata + transcription + analysis (if ready) + dialect + demographics + audio URL. Analysis / dialect / demographics are `null` if the stage hasn't completed yet — client can poll this endpoint.
+Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_analysis/` into a single JSON. Designed for polling: `analysis`, `dialect`, `demographics` are `null` when the `call_analysis/` file hasn't been written yet; metadata fields are only present if `metadata/<base>.json` exists.
 
-**200 Response:**
+#### 200 Response
 
 ```json
 {
-  "alert_id": "EFM-9978-17",
-  "file_name": "OUT-2026-03-15-002.mp3",
+  "alert_id":       "EFM-9978-17",
+  "file_name":      "OUT-2026-03-15-002.mp3",
   "total_duration": "03:42",
-  "audio_url": "https://…",
+  "audio_url":      "https://…",
 
-  // optional metadata fields (only present if metadata/ JSON exists)
-  "call_type": "OUTBOUND",
-  "call_time": "2026-03-15T10:02:00+05:30",
+  // --- metadata fields (only present if metadata/<base>.json exists, any subset) ---
+  "call_type":           "OUTBOUND",
+  "call_time":           "2026-03-15T10:02:00+05:30",
+  "call_id":             "…",
+  "customer_id":         "…",
+  "account_number":      "…",
+  "customer_mobile":     "…",
+  "analyst_id":          "…",
+  "disposition_code":    "…",
+  "recording_file":      "…",
   "account_holder_name": "Ramesh Kumar",
-  /* … */
 
-  "speaker_count": 2,
-  "segment_count": 38,
-  "communication_quality": { /* §1.1 */ },
+  // --- transcription (always present if this endpoint returns 200) ---
+  "speaker_count":         2,
+  "segment_count":         38,
+  "communication_quality": { /* §1.1 or null */ },
   "transcription": { "segments": [ /* §1.2 */ ] },
 
-  "analysis": { "turns": [ /* … */ ], "summary": { /* … */ } },
-  "dialect": { /* §1.4 */ },
-  "demographics": { /* §1.4 */ }
+  // --- analysis merge (null until call_analysis/<base>.json written) ---
+  "analysis":     { "turns": [ /* §1.5 */ ], "summary": { /* §1.5 */ } } | null,
+  "dialect":      { /* §1.4 consensus */ } | null,         // only set when analysis is non-null
+  "demographics": { /* §1.4 consensus */ } | null          // only set when analysis is non-null
 }
 ```
 
-`404` if transcription missing (transcription is the required base).
+**Note:** the transcription block does NOT include `translation_en` or the stand-alone `language_code` field — they are popped by the Lambda before merging. For the original-script transcript + translation, poll `GET /results/{alert_id}` instead (which also strips them) or go direct to the S3 JSON.
+
+#### Error responses
+
+| Status | Body |
+|---|---|
+| 400 | `{"error":"alert_id is required"}` |
+| 404 | `{"error":"Transcription not found for alert_id: <id>"}` |
+| 500 | `{"error":"Failed to read transcription: …"}` / `{"error":"Internal error: …"}` |
 
 ---
 
-### `GET /fusion/evaluation`
+### `GET /fusion/evaluation` → `EchoIQ_get_full`
 
-Static Phase-3 artifact: offline fusion AUC table (text-only vs voice-only vs fused).
+Static Phase-3 artifact: offline fusion AUC comparison table (text-only vs voice-only vs fused). Routed through `EchoIQ_get_full` purely for Lambda-count economy.
 
-**200 Response:** whatever JSON is at `s3://echoiq-demo-bucket/fusion/evaluation.json` (shape defined in `docs/model-testing.md`).
-**503 `{"error": "Fusion evaluation not yet generated"}`** if the file hasn't been uploaded yet.
+#### 200 Response
 
-Frontend uses this purely to render a static comparison page — it's not part of any live call flow.
+Whatever JSON is at `s3://echoiq-demo-bucket/fusion/evaluation.json`. Shape is defined in `docs/model-testing.md`. Rough expected shape:
+
+```json
+{
+  "generated_at": "2026-04-24T07:30:00Z",
+  "sample_size": 120,
+  "emotions": ["Frustration", "Distress", "Hostility", "Avoidance", "Shame",
+               "Cooperation", "Confusion", "Relief", "Resignation", "Deception"],
+  "auc": {
+    "text_only":  { "Frustration": 0.71, "Distress": 0.78, /* … */ },
+    "voice_only": { "Frustration": 0.58, "Distress": 0.64, /* … */ },
+    "fused":      { "Frustration": 0.74, "Distress": 0.82, /* … */ }
+  },
+  "notes": "Free-text methodology notes"
+}
+```
+
+#### 503 Response (artifact not generated yet)
+
+```json
+{ "error": "Fusion evaluation not yet generated" }
+```
+
+Frontend uses this purely to render a static comparison page — not part of any live call flow.
 
 ---
 
-### `GET /list`
+### `GET /list` → `EchoIQ_get_list`
 
-Paginated call list, one summary row per alert_id.
+Paginated list of calls, one summary row per `alert_id`. One summary row is built by joining `transcriptions/<base>.json`, `metadata/<base>.json` (optional), and `call_analysis/<base>.json` (optional) — all three tolerate missing files.
 
-**Query string (all optional):**
-- `page` (default `1`, ≥ 1)
-- `page_size` (default `25`, must be one of `10`, `25`, `50`, `100`)
-- `call_type` — filter by metadata `call_type` (case-insensitive)
-- `emotion` — filter by `dominant_emotion` (exact match, e.g. `Distress`)
-- `search` — substring match against `alert_id` or `account_holder_name` (case-insensitive)
+#### Query string (all optional)
 
-**200 Response:**
+| Param | Default | Notes |
+|---|---|---|
+| `page` | `1` | 1-indexed. Values < 1 clamp to 1. |
+| `page_size` | `25` | Must be exactly `10`, `25`, `50`, or `100`; anything else → `25`. |
+| `call_type` | — | Filters by metadata `call_type` (case-insensitive equality). Rows without metadata have `""` here and won't match. |
+| `emotion` | — | Filters by `dominant_emotion` (exact match, case-sensitive, e.g. `Distress`). |
+| `search` | — | Substring (case-insensitive) match against `alert_id` **or** `account_holder_name`. |
+
+#### 200 Response
 
 ```json
 {
   "total": 42,
   "page": 1,
   "page_size": 25,
-  "items": [
-    {
-      "alert_id": "EFM-9978-17",
-      "call_type": "outbound",
-      "call_time": "2026-03-15T10:02:00+05:30",
-      "account_holder_name": "Ramesh Kumar",
-      "total_duration": "03:42",
-      "language_code": "hi-IN",
-      "dominant_emotion": "Distress",
-      "overall_sentiment": "Negative",
-      "distress_escalation": true,
-      "coaching_flags_count": 2,
-      "dialect_group": "Hindi_UP_Bihar",
-      "demographics_segment": "Self-employed",
-      "customer_stress": "high",
-      "background_voices": false
-    }
-  ]
+  "items": [ /* one item per call — shape below */ ]
 }
 ```
 
-`dominant_emotion` = most-frequent `emotion` across the call's borrower turns.
+#### `items[]` shape
+
+| Key | Type | Notes |
+|---|---|---|
+| `alert_id` | string | From the `<alert_id>__` filename prefix |
+| `call_type` | string | From `metadata.call_type` (lowercased) — `""` if no metadata |
+| `call_time` | string | From `metadata.call_time` — `""` if no metadata |
+| `account_holder_name` | string | From `metadata.account_holder_name` — `""` if no metadata |
+| `total_duration` | string | `MM:SS` from `transcriptions/` |
+| `language_code` | string | From `transcriptions/` — `""` if absent |
+| `dominant_emotion` | string | Most-frequent `turn.emotion` across the call's borrower turns (via `collections.Counter`). `""` if no analysis or no turns. Falls back to `turn.emotion` since `fused_emotion` is not emitted in the zip Lambda. |
+| `overall_sentiment` | string | `analysis.summary.overall_sentiment` — `""` if no analysis |
+| `distress_escalation` | boolean | `analysis.summary.distress_escalation` — `false` if no analysis |
+| `coaching_flags_count` | integer | `len(analysis.summary.coaching_flags)` — `0` if no analysis |
+| `dialect_group` | string | `call_analysis.dialect.dialect_group` — `""` if no analysis |
+| `demographics_segment` | string | `call_analysis.demographics.occupation_segment.label`  — `""` if no analysis _or_ if that dimension is absent (the Gemini prompt currently returns `age_bracket` / `gender` / `education` / `urban_rural` / `region`; `occupation_segment` is therefore always empty under the current prompt — kept for forward-compat). |
+| `customer_stress` | string | `transcriptions.communication_quality.customerStress` — `""` if no signals |
+| `background_voices` | boolean | `transcriptions.communication_quality.backgroundVoices` — `false` if no signals |
+
+#### Error response
+
+| Status | Body |
+|---|---|
+| 404 | `{"error":"Not found"}` — path wasn't `/list` or `/summary` |
+| 500 | `{"error":"Internal error: …"}` |
 
 ---
 
-### `GET /summary`
+### `GET /summary` → `EchoIQ_get_list`
 
-Aggregate stats across every call in the bucket (unfiltered, uncached).
+Aggregate stats over ALL calls in the bucket. Does a full pagination scan of `transcriptions/` every call — no caching. For ~10³ calls this is fine; if the set grows, cache it.
 
-**200 Response:**
+#### 200 Response
 
 ```json
 {
   "total_cases": 42,
-  "by_emotion":  { "Distress": 12, "Cooperation": 9, "Frustration": 7, /* … */ },
-  "by_sentiment": { "Negative": 18, "Mixed": 14, "Neutral": 7, "Positive": 3 },
-  "by_call_type": { "outbound": 36, "inbound": 6 },
+  "by_emotion":     { "Distress": 12, "Cooperation": 9, "Frustration": 7, /* missing keys = zero */ },
+  "by_sentiment":   { "Negative": 18, "Mixed": 14, "Neutral": 7, "Positive": 3 },
+  "by_call_type":   { "outbound": 36, "inbound": 6 },
   "distress_escalation_count": 9
 }
 ```
 
----
-
-## 2.3 Smoke test (end-to-end)
-
-**Git Bash:**
-
-```
-aws s3 cp docs/recordings/EFM-9978-17__OUT-2026-03-15-002.mp3 s3://echoiq-demo-bucket/audio/
-# wait ~2 min
-curl -s https://abcde12345.execute-api.ap-south-1.amazonaws.com/full/EFM-9978-17 | jq
-```
-
-Watch pipeline progress:
-
-```
-aws s3 ls s3://echoiq-demo-bucket/transcriptions/
-aws s3 ls s3://echoiq-demo-bucket/voice_features/
-aws s3 ls s3://echoiq-demo-bucket/dialect_demographics/
-aws s3 ls s3://echoiq-demo-bucket/call_analysis/
-```
-
-Tail any Lambda:
-
-```
-aws logs tail /aws/lambda/EchoIQ_gemini_transcription --since 10m --region ap-south-1
-```
+All four object fields are `Counter`-style dicts — keys only exist if at least one call had that value. `total_cases` counts every call that had a `transcriptions/<base>.json` parseable (even if no analysis yet).
