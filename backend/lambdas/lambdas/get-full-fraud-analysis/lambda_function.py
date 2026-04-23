@@ -8,6 +8,7 @@ METADATA_PREFIX = os.environ["METADATA_PREFIX"]
 TRANSCRIPTIONS_PREFIX = os.environ["TRANSCRIPTIONS_PREFIX"]
 ANALYSIS_PREFIX = os.environ["ANALYSIS_PREFIX"]
 AUDIO_PREFIX = os.environ["AUDIO_PREFIX"]
+CLEANED_AUDIO_PREFIX = os.environ.get("CLEANED_AUDIO_PREFIX", "audio_cleaned/")
 
 s3 = boto3.client("s3", region_name=REGION)
 
@@ -65,6 +66,17 @@ def get_audio_url(alert_id, file_name):
     return f"https://{S3_BUCKET}.s3.{REGION}.amazonaws.com/{audio_key}"
 
 
+def get_cleaned_audio_url(alert_id, file_name):
+    """Mirror key scheme, but voice_features writes WAV. Returns None if no cleaned file exists yet."""
+    base = file_name.rsplit(".", 1)[0] if "." in file_name else file_name
+    cleaned_key = f"{CLEANED_AUDIO_PREFIX}{alert_id}__{base}.wav"
+    try:
+        s3.head_object(Bucket=S3_BUCKET, Key=cleaned_key)
+        return f"https://{S3_BUCKET}.s3.{REGION}.amazonaws.com/{cleaned_key}"
+    except s3.exceptions.ClientError:
+        return None
+
+
 def read_s3_json(key):
     obj = s3.get_object(Bucket=S3_BUCKET, Key=key)
     return json.loads(obj["Body"].read().decode("utf-8"))
@@ -94,6 +106,7 @@ def get_full(alert_id):
     }
     if file_name:
         result["audio_url"] = get_audio_url(alert_id, file_name)
+        result["cleaned_audio_url"] = get_cleaned_audio_url(alert_id, file_name)
 
     metadata_key = find_file_by_alert_id(METADATA_PREFIX, alert_id)
     if metadata_key:
