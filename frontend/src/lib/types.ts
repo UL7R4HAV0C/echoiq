@@ -77,6 +77,7 @@ export interface AnalysisTurn {
   probabilities: EmotionProbabilities
   emotion: string
   intensity: number
+  distress_intensity?: number
   rationale: string
   agent_guidance: string
   distress_flag?: boolean

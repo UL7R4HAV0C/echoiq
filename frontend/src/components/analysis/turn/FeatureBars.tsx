@@ -1,26 +1,31 @@
-import { FEATURE_KEYS, FEATURE_LABELS } from '@/lib/utils'
+import { FEATURE_KEYS, FEATURE_META } from '@/lib/utils'
 
 interface Props {
-  normalised: Record<string, number>
   raw: Record<string, number>
 }
 
-export function FeatureBars({ normalised, raw }: Props) {
+export function FeatureBars({ raw }: Props) {
   return (
-    <div className="grid grid-cols-3 gap-x-4 gap-y-2">
+    <div className="grid grid-cols-3 gap-2">
       {FEATURE_KEYS.map(key => {
-        const pct = Math.round((normalised[key] ?? 0) * 100)
-        const rawVal = ((raw[key] as number) ?? 0).toFixed(3)
-        const isAlert = (key === 'voice_tremor' || key === 'volume_shift') && pct > 70
+        const meta = FEATURE_META[key]
+        const val = raw[key] ?? 0
+        const isAlert = (key === 'voice_tremor' && val > 0.3) || (key === 'volume_shift' && val > 0.07)
         return (
-          <div key={key} title={`${FEATURE_LABELS[key]}: ${rawVal}`}>
-            <div className="text-xs text-slate-400 mb-0.5">{FEATURE_LABELS[key]}</div>
-            <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${isAlert ? 'bg-red-400' : 'bg-blue-400'}`}
-                style={{ width: `${pct}%` }}
-              />
+          <div
+            key={key}
+            className={`rounded-lg p-2.5 flex flex-col gap-0.5 ${isAlert ? 'bg-red-50 border border-red-100' : 'bg-slate-50 border border-slate-100'}`}
+          >
+            <span className={`text-xs ${isAlert ? 'text-red-400' : 'text-slate-400'}`}>{meta.label}</span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className={`text-sm font-semibold ${isAlert ? 'text-red-600' : 'text-slate-800'}`}>
+                {val.toFixed(meta.decimals)}
+              </span>
+              {meta.unit && (
+                <span className={`text-xs ${isAlert ? 'text-red-400' : 'text-slate-400'}`}>{meta.unit}</span>
+              )}
             </div>
+            {isAlert && <span className="text-xs text-red-500 font-medium">elevated</span>}
           </div>
         )
       })}

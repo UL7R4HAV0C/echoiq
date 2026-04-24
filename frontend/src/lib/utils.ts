@@ -36,16 +36,20 @@ export function getEmotionStyle(emotion: string) {
   return EMOTION_STYLE[emotion] ?? { bg: 'bg-gray-50', text: 'text-gray-600', border: 'border-gray-200', leftBorder: 'border-l-gray-300' }
 }
 
-export const FEATURE_LABELS: Record<string, string> = {
-  pitch_variance:   'Pitch Var',
-  speech_rate:      'Speech Rate',
-  pause_frequency:  'Pause Freq',
-  voice_tremor:     'Tremor',
-  volume_shift:     'Vol Shift',
-  silence_fraction: 'Silence',
+export const FEATURE_META: Record<string, { label: string; unit: string; decimals: number }> = {
+  pitch_variance:   { label: 'Pitch Variance',  unit: 'Hz',   decimals: 1 },
+  speech_rate:      { label: 'Speech Rate',      unit: 'wps',  decimals: 1 },
+  pause_frequency:  { label: 'Pause Frequency',  unit: '/sec', decimals: 2 },
+  voice_tremor:     { label: 'Voice Tremor',     unit: '',     decimals: 3 },
+  volume_shift:     { label: 'Volume Shift',     unit: '',     decimals: 3 },
+  silence_fraction: { label: 'Silence',          unit: '',     decimals: 2 },
 }
 
-export const FEATURE_KEYS = Object.keys(FEATURE_LABELS) as (keyof Omit<VoiceFeature, 'turn_index'>)[]
+export const FEATURE_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(FEATURE_META).map(([k, v]) => [k, v.label])
+)
+
+export const FEATURE_KEYS = Object.keys(FEATURE_META) as (keyof Omit<VoiceFeature, 'turn_index'>)[]
 
 export function normaliseFeatures(features: VoiceFeature[]): Array<Record<string, number>> {
   const maxes = Object.fromEntries(
