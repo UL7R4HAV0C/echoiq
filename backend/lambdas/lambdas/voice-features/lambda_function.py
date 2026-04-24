@@ -117,14 +117,22 @@ def process_file(trx_key: str) -> None:
     except Exception:
         pass
 
+    # turn_index is the borrower-turn index (0..N-1), matching call_analysis analysis.turns[].turn_index.
     vad = webrtcvad.Vad(2)
     features = []
-    for i, seg in enumerate(segments):
+    borrower_turn_index = 0
+    for seg in segments:
         if seg.get("speaker") != "Borrower":
             continue
         chunk = _slice_turn(y, TARGET_SR, seg["start_time"], seg["end_time"])
         feat = _extract_features(chunk, TARGET_SR, vad)
-        features.append({"turn_index": i, **feat})
+        features.append({
+            "turn_index":  borrower_turn_index,
+            "start_time":  seg["start_time"],
+            "end_time":    seg["end_time"],
+            **feat,
+        })
+        borrower_turn_index += 1
 
     out = {
         "alert_id": trx.get("alert_id", base),

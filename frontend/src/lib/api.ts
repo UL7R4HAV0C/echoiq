@@ -5,29 +5,15 @@ import type {
 } from './types'
 
 const uploadApi = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_UPLOAD_API_URL,
+  baseURL: import.meta.env.VITE_UPLOAD_API_URL,
 })
 
 const resultsApi = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_RESULTS_API_URL,
+  baseURL: import.meta.env.VITE_RESULTS_API_URL,
 })
 
-const MAX_FILE_SIZE_BYTES = 6 * 1024 * 1024
 
-export async function uploadAudio(
-  alertId: string,
-  file: File,
-): Promise<UploadResponse> {
-  if (file.size <= MAX_FILE_SIZE_BYTES) {
-    const bytes = await file.arrayBuffer()
-    const base64 = btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    const { data } = await uploadApi.post<UploadResponse>('/upload', {
-      alert_id: alertId,
-      filename: file.name,
-      audio_data: base64,
-    })
-    return data
-  }
+export async function uploadAudio(alertId: string, file: File): Promise<UploadResponse> {
   const { data: presigned } = await uploadApi.get<PresignedUrlResponse>('/presigned-url', {
     params: { alert_id: alertId, filename: file.name },
   })

@@ -119,7 +119,6 @@ Confidence-trajectory bonus (demographic confidence rising turn-by-turn) is prod
 
 ## Known open items
 
-- **Turn-index mismatch**: `voice_features.per_turn_features[].turn_index` uses raw transcription segment indices (e.g. 0, 2, 4, 6, …) while Claude's `analysis.turns[].turn_index` uses 0..N-1 borrower-only indexing. Frontend / offline fusion need a join helper; cleanest fix is to normalize one to the other.
 - **fusion/evaluation.json**: offline AUC artifact not yet produced — hard must-pass criterion for the demo.
 
 ## Out of scope

@@ -1,5 +1,5 @@
-'use client'
 import { useRef, useState, DragEvent } from 'react'
+import { Upload } from 'lucide-react'
 
 const ACCEPTED_EXTENSIONS = ['.mp3', '.wav', '.mp4', '.m4a', '.flac']
 
@@ -14,10 +14,9 @@ export function UploadZone({ onFile }: Props) {
 
   function validate(file: File): string | null {
     const ext = '.' + file.name.split('.').pop()?.toLowerCase()
-    if (!ACCEPTED_EXTENSIONS.includes(ext)) {
-      return `Unsupported format. Accepted: ${ACCEPTED_EXTENSIONS.join(', ')}`
-    }
-    return null
+    return ACCEPTED_EXTENSIONS.includes(ext)
+      ? null
+      : `Unsupported format. Accepted: ${ACCEPTED_EXTENSIONS.join(', ')}`
   }
 
   function handleFile(file: File) {
@@ -41,18 +40,26 @@ export function UploadZone({ onFile }: Props) {
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         onClick={() => inputRef.current?.click()}
-        className={`
-          border-2 border-dashed rounded-xl p-10 text-center cursor-pointer transition-colors
-          ${dragging ? 'border-blue-400 bg-blue-50' : 'border-slate-300 bg-white hover:border-blue-300 hover:bg-slate-50'}
-        `}
+        className={[
+          'border-2 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all',
+          dragging
+            ? 'border-brand-600 bg-brand-50'
+            : 'border-brand-200 bg-white hover:border-brand-400 hover:bg-brand-50',
+        ].join(' ')}
       >
-        <div className="text-4xl mb-3">↑</div>
-        <p className="font-medium text-slate-700">Drop audio file here</p>
-        <p className="text-sm text-slate-400 mt-1">or click to browse · {ACCEPTED_EXTENSIONS.join(' · ')}</p>
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-12 h-12 bg-brand-50 rounded-xl flex items-center justify-center">
+            <Upload className="w-6 h-6 text-brand-600" />
+          </div>
+          <div>
+            <p className="font-semibold text-slate-700">Drop audio file here</p>
+            <p className="text-sm text-slate-400 mt-0.5">
+              or click to browse · {ACCEPTED_EXTENSIONS.join(' · ')}
+            </p>
+          </div>
+        </div>
       </div>
-
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-
       <input
         ref={inputRef}
         type="file"

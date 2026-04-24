@@ -22,7 +22,7 @@ def lambda_handler(event, context):
     print("Received event:", json.dumps(event))
 
     try:
-        path = (event.get("resource") or event.get("path") or "").rstrip("/")
+        path = (event.get("rawPath") or event.get("resource") or event.get("path") or "").rstrip("/")
 
         if path == "/list":
             return handle_list(event)

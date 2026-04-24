@@ -2,8 +2,8 @@ import type { Segment } from '@/lib/types'
 
 export function AgentTurnRow({ segment }: { segment: Segment }) {
   return (
-    <div className="flex items-start gap-3 py-2 px-3 rounded-md bg-slate-50 border border-slate-100">
-      <span className="text-xs font-semibold text-slate-400 uppercase tracking-wide shrink-0 mt-0.5 w-14">
+    <div className="flex items-start gap-3 py-2.5 px-4 rounded-lg bg-slate-50 border border-slate-100">
+      <span className="text-xs font-semibold text-slate-400 uppercase tracking-wide shrink-0 mt-0.5 min-w-[72px] max-w-[100px] truncate">
         {segment.speaker}
       </span>
       <div className="flex-1 min-w-0">
