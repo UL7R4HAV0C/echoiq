@@ -83,20 +83,15 @@ def lambda_handler(event, context):
 
     supervisor_alert = None
     for turn in claude_out.get("turns", []):
-        probs              = turn.get("probabilities") or {}
-        distress_prob      = float(probs.get("Distress") or 0.0)
         distress_intensity = float(turn.get("distress_intensity") or 0.0)
-        if distress_prob >= 0.50 and distress_intensity >= DISTRESS_THRESHOLD:
+        if distress_intensity >= DISTRESS_THRESHOLD:
             turn["distress_flag"] = True
             if supervisor_alert is None:
                 supervisor_alert = {
                     "turn_index":    turn.get("turn_index"),
                     "timestamp":     turn.get("start_time"),
                     "distress_score": round(distress_intensity, 3),
-                    "reason": (
-                        f"Distress probability {distress_prob:.2f} >= 0.50 "
-                        f"and distress_intensity {distress_intensity:.2f} >= threshold {DISTRESS_THRESHOLD}"
-                    ),
+                    "reason": f"distress_intensity {distress_intensity:.2f} >= threshold {DISTRESS_THRESHOLD}",
                 }
 
     summary = claude_out.setdefault("summary", {})

@@ -142,21 +142,19 @@ def process_file(key: str) -> None:
         turn["agent_guidance"] = " ".join(base_guidance.split()[:20])
 
     # Distress escalation — deterministic, computed in Lambda (not Claude).
-    # PS bonus challenge: distress intensity crosses 0.80 mid-call → supervisor flag.
-    # Condition: Distress is dominant (probability >= 0.50) AND distress_intensity >= threshold.
+    # Condition: distress_intensity >= threshold (0.80). distress_intensity is an independent
+    # acoustic signal — no secondary probability gate needed.
     supervisor_alert = None
     for turn in claude_out.get("turns", []):
-        probs = turn.get("probabilities") or {}
-        distress_prob = float(probs.get("Distress") or 0.0)
         distress_intensity = float(turn.get("distress_intensity") or 0.0)
-        if distress_prob >= 0.50 and distress_intensity >= DISTRESS_THRESHOLD:
+        if distress_intensity >= DISTRESS_THRESHOLD:
             turn["distress_flag"] = True
             if supervisor_alert is None:
                 supervisor_alert = {
                     "turn_index": turn.get("turn_index"),
                     "timestamp": turn.get("start_time"),
                     "distress_score": round(distress_intensity, 3),
-                    "reason": f"Distress probability {distress_prob:.2f} >= 0.50 and distress_intensity {distress_intensity:.2f} >= threshold {DISTRESS_THRESHOLD}",
+                    "reason": f"distress_intensity {distress_intensity:.2f} >= threshold {DISTRESS_THRESHOLD}",
                 }
     summary = claude_out.setdefault("summary", {})
     summary["distress_escalation"] = supervisor_alert is not None

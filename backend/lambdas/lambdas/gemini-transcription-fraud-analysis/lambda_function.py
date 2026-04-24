@@ -60,14 +60,14 @@ _openai = OpenAI(api_key=OPENAI_API_KEY)
 
 # ── Fallback tier chains (see docs/architecture.md / brainstorm 2026-04-23) ──
 AUDIO_TIERS = [
-    ("gemini", GEMINI_MODEL_FLASH,        2),
     ("openai", OPENAI_MODEL_AUDIO,        2),
-    ("gemini", GEMINI_MODEL_FLASH_STABLE, 1),
+    ("gemini", GEMINI_MODEL_FLASH,        2),
     ("openai", OPENAI_MODEL_AUDIO_STABLE, 1),
+    ("gemini", GEMINI_MODEL_FLASH_STABLE, 1),
 ]
 TEXT_TIERS = [
-    ("gemini", GEMINI_MODEL_FLASH_LITE,  2),
     ("openai", OPENAI_MODEL_TEXT,        2),
+    ("gemini", GEMINI_MODEL_FLASH_LITE,  2),
     ("openai", OPENAI_MODEL_TEXT_STABLE, 1),
 ]
 
@@ -150,8 +150,15 @@ def process_file(bucket, key):
         segments = transcription_result.get("transcription", {}).get("segments", [])
 
         if not segments:
-            print(f"SKIP:BLANK_AUDIO key={key}")
-            tag_as_processed(bucket, key)
+            print(f"WARN:EMPTY_SEGMENTS key={key} — collections prompt returned no segments, retrying with generic prompt")
+            transcription_result = get_transcription_generic(uploaded, local, ext)
+            segments = transcription_result.get("transcription", {}).get("segments", [])
+            if "language_code" in transcription_result:
+                raw_lang = transcription_result.pop("language_code", None)
+                language_code, is_regional = resolve_language_from_code(raw_lang)
+
+        if not segments:
+            print(f"WARN:TRULY_EMPTY key={key} — generic prompt also returned no segments, leaving untagged for retry")
             return
 
         total_duration = segments[-1]["end_time"] if segments else "00:00"
@@ -456,6 +463,39 @@ def get_transcription(file_obj, local_path, audio_format, communication_quality,
         result["transcription"]["segments"] = []
 
     print(f"Gemini returned {len(segments)} transcription segments")
+    return result
+
+
+# ── Call 2b: Generic transcription fallback (non-collections audio) ───────────
+
+def get_transcription_generic(file_obj, local_path, audio_format):
+    """Fallback when the collections-framed prompt returns empty segments.
+    Uses a neutral prompt with no assumed speaker roles so interview/test audio works too.
+    """
+    prompt = (
+        "Transcribe every spoken turn in this audio recording.\n\n"
+        "Rules:\n"
+        "- Each continuous speaker turn = one segment.\n"
+        "- Timestamps in MM:SS format.\n"
+        "- Label speakers as Speaker1, Speaker2, etc. consistently throughout.\n"
+        "- Inaudible sections → [inaudible].\n"
+        "- Preserve the original script (Devanagari, Tamil, etc.) — do NOT transliterate.\n"
+        "- If only one speaker is present, use Speaker1 for all turns.\n"
+        "- Include language_code as BCP-47 (en-IN, hi-IN, mr-IN, ta-IN, te-IN, bn-IN, gu-IN, kn-IN, ml-IN, or-IN, pa-IN).\n\n"
+        "Return ONLY a raw JSON object. No markdown.\n"
+        "{\n"
+        '  "language_code": "hi-IN",\n'
+        '  "transcription": {\n'
+        '    "segments": [\n'
+        '      {"speaker": "Speaker1", "text": "...", "start_time": "00:00", "end_time": "00:05"}\n'
+        '    ]\n'
+        '  }\n'
+        "}\n\n"
+        "Return ONLY the raw JSON object."
+    )
+    result = _call_llm(AUDIO_TIERS, prompt, file_obj=file_obj, local_path=local_path, audio_format=audio_format)
+    if "transcription" not in result:
+        result = {"transcription": {"segments": []}}
     return result
 
 
