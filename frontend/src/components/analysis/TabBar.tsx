@@ -1,12 +1,11 @@
-'use client'
-
-export type TabId = 'overview' | 'turns' | 'arc' | 'preprocessing'
+export type TabId = 'overview' | 'turns' | 'arc' | 'preprocessing' | 'bonus'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview',      label: 'Overview' },
+  { id: 'preprocessing', label: 'Preprocessing' },
   { id: 'turns',         label: 'Turn-by-Turn' },
   { id: 'arc',           label: 'Emotional Arc' },
-  { id: 'preprocessing', label: 'Preprocessing Proof' },
+  { id: 'bonus',         label: 'Bonus' },
 ]
 
 interface Props {
@@ -21,12 +20,12 @@ export function TabBar({ active, onChange }: Props) {
         <button
           key={tab.id}
           onClick={() => onChange(tab.id)}
-          className={`
-            px-5 py-3 text-sm font-medium border-b-2 transition-colors
-            ${active === tab.id
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'}
-          `}
+          className={[
+            'px-5 py-3.5 text-sm font-medium border-b-2 transition-colors',
+            active === tab.id
+              ? 'border-brand-600 text-brand-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300',
+          ].join(' ')}
         >
           {tab.label}
         </button>

@@ -379,49 +379,76 @@ Same shape as the per-model schema above, with consensus values applied.
 ### Prompt (verbatim, with `{{…}}` placeholders filled by the Lambda)
 
 ```
-## System Prompt
+You are analysing a debt-collections call between a collections agent and a borrower.
 
-You are analysing a debt-collections call between a collections agent and a borrower. Your job: for EACH borrower turn, return the probability distribution over these 10 emotions and produce a post-call behavioural summary.
+Your job:
+- For each borrower turn, assess the emotional state using both what was said and how it was said.
+- Produce a post-call behavioural summary.
+- Produce a demographic-confidence trajectory with exactly 5 checkpoints.
 
-10 emotions: Frustration, Distress, Hostility, Avoidance, Shame, Cooperation, Confusion, Relief, Resignation, Deception.
+---
 
-## Inputs you will receive
+## Emotion taxonomy
 
-1. Transcription — array of turn segments with speaker, text, start_time, end_time, optional audio_flag.
-2. Call duration — MM:SS.
-3. Communication quality — audio signals detected by Gemini (may be null).
-4. Translation to English — present only for regional-language calls (else null).
-5. Language code — BCP-47 (null for English).
-6. Voice features — per-borrower-turn array of 6 librosa numerical features: pitch_variance, speech_rate, pause_frequency, voice_tremor, volume_shift, silence_fraction.
-7. Dialect group — one of 9 groups inferred by Gemini.
-8. Demographics — 5 dimensions, each with per-dim confidence + confidence_note disclaimer.
+Use exactly these 10 labels. Every borrower turn must have a probability distribution across all 10.
 
-## Rules
+| Emotion | What it looks like in text | What it sounds like in voice |
+|---|---|---|
+| Frustration | Dismissive, short, clipped responses | Rising pitch, fast rate |
+| Distress | Pleading, hardship mentions, desperation | Tremor, slow rate, dropping volume |
+| Hostility | Aggressive language, threats, accusations | High volume, very fast rate |
+| Avoidance | Deflecting, topic changes, redirecting | Short turns, frequent pauses |
+| Shame | Apologetic, minimising, self-blame | Low volume, long pauses |
+| Cooperation | Agreement, offering payment, constructive | Steady pace, engaged tone |
+| Confusion | Clarification requests, uncertainty | Slow rate, rising pitch at turn end |
+| Relief | Positive acknowledgement, gratitude | Softer tone, slower rate |
+| Resignation | Defeated, passive acceptance | Flat tone, low energy |
+| Deception | Inconsistent claims, evasive phrasing | Long pauses, uneven speech rate |
 
-- For EACH borrower turn (speaker = "Borrower"), output a probabilities dict summing to 1.0 across all 10 emotions. Normalise if needed.
-- Return a float 0..1 `intensity` per turn (how strongly the dominant emotion is expressed).
-- Use BOTH the transcript text AND the voice_features + audio_flag on that turn to decide. E.g. high voice_tremor + hardship language in text → Distress. Low voice_tremor + dismissive text → Frustration not Distress.
-- Ground every judgement in what was said or observed — no fabrication.
-- If translation_en is provided, analyse the English version; the native-script transcription is there for audit only.
+---
+
+## What you receive per turn
+
+- **Transcript text** — what the borrower said (in English if `translation_en` is provided, else original)
+- **Voice features** — 6 librosa measurements for that turn: `pitch_variance`, `speech_rate`, `pause_frequency`, `voice_tremor`, `volume_shift`, `silence_fraction`
+- **audio_flag** — optional qualitative signal (e.g. "crying", "shouting", "long_silence") detected by Gemini
+
+---
+
+## How to assess each turn
+
+Weight text and voice together — neither dominates by default. Use your judgement:
+
+- A borrower saying "I'll pay" in a trembling voice is not purely Cooperation — the voice signal matters.
+- A borrower with high pitch variance saying "fine, whatever" is not Resignation — the dismissiveness matters.
+- When text and voice agree, confidence in that emotion should be higher (tighter distribution).
+- When they conflict, spread the probability — reflect the ambiguity in the distribution rather than picking one.
+- `audio_flag` is a strong qualitative signal — weight it heavily when present.
+- Short or single-word turns (e.g. "yes", "okay") carry less text signal — lean more on voice features.
+
+`intensity` reflects how strongly the dominant emotion comes through overall.
+
+`distress_intensity` is always required on every turn — it measures how strongly the borrower is showing distress signals (hardship language, voice tremor, dropping volume) regardless of what the dominant emotion label is. A Resignation turn can still have high `distress_intensity` if the borrower sounds genuinely overwhelmed. A Cooperation turn where the borrower mentions losing their job should also carry elevated `distress_intensity`.
+
+Ground every rationale in something specific — a word, phrase, or voice feature value.
+
+---
+
+## Hard rules
+
+- Analyse English text when `translation_en` is provided; native-script is for audit only.
 - Do NOT use demographics as a basis for emotion labels. Demographics is context for tone, not input to classification.
-- Do NOT compute `distress_escalation` yourself. The Lambda sets it deterministically from per-turn Distress probabilities after you return.
-- Output raw JSON only. No markdown fences.
+- Do NOT compute or set `distress_escalation` — the Lambda handles this deterministically after you return.
+- Output raw JSON only. No markdown, no commentary.
 
-## Demographic confidence trajectory
-
-Produce exactly 5 checkpoints corresponding to the borrower's progress through the call: turn 0, ~25%, ~50%, ~75%, and final. At each checkpoint, for each of the 5 demographic dimensions, state the confidence level the model could reasonably have given ONLY the evidence heard up to and including that turn.
-
-- Confidence values: `low | medium | high`.
-- Monotonicity is not required — if a turn contradicts earlier evidence, confidence can drop.
-- The final checkpoint's confidences should match the final `demographics` input values.
-- Include a short `note` describing the specific evidence that moved confidence at that checkpoint (e.g. "borrower said 'Pune' — region confidence jumps").
+---
 
 ## Output schema
 
 {
   "turns": [
     {
-      "turn_index": <integer — the index of this turn within the borrower-only turns list>,
+      "turn_index": <integer, 0-based within borrower turns only>,
       "start_time": "MM:SS",
       "end_time": "MM:SS",
       "probabilities": {
@@ -429,58 +456,62 @@ Produce exactly 5 checkpoints corresponding to the borrower's progress through t
         "Cooperation": 0.0, "Confusion": 0.0, "Relief": 0.0, "Resignation": 0.0, "Deception": 0.0
       },
       "emotion": "<dominant label>",
-      "intensity": 0.0,
-      "rationale": "<one short sentence grounded in transcript + audio signals>"
+      "intensity": <float 0..1>,
+      "distress_intensity": <float 0..1>,
+      "rationale": "<one sentence grounded in transcript and/or voice signals>"
     }
   ],
   "summary": {
-    "narrative": "<2-4 sentence post-call narrative>",
-    "coaching_flags": ["<short actionable flag strings>"],
+    "narrative": "<2–4 sentence post-call behavioural summary>",
+    "coaching_flags": ["<short actionable flag>"],
     "overall_sentiment": "Positive | Negative | Neutral | Mixed",
     "demographic_confidence_trajectory": [
       {
-        "at_turn_index": 0,
+        "at_turn_index": <integer>,
         "timestamp": "MM:SS",
         "age_bracket": "low | medium | high",
         "gender":      "low | medium | high",
         "education":   "low | medium | high",
         "urban_rural": "low | medium | high",
         "region":      "low | medium | high",
-        "note": "<short evidence note>"
+        "note": "<what evidence moved confidence at this checkpoint>"
       }
     ]
   }
 }
 
-The `demographic_confidence_trajectory` array MUST contain exactly 5 entries, ordered by `at_turn_index` ascending.
+The `probabilities` dict must sum to 1.0. Apply a floor so no emotion is exactly 0.
+The `demographic_confidence_trajectory` array must contain exactly 5 entries ordered by `at_turn_index` ascending — at turns 0, ~25%, ~50%, ~75%, and final.
+Monotonicity is not required — confidence can drop if a turn contradicts earlier evidence.
+The final checkpoint's confidences must match the `demographics` input values.
+
+---
 
 ## Inputs
 
-### Transcription (English if translation_en is non-null, else original language):
+Transcription:
 {{transcription}}
 
-### Call duration:
+Call duration:
 {{total_duration}}
 
-### Communication quality (audio signals):
+Communication quality:
 {{communication_quality}}
 
-### Translation to English:
+Translation to English:
 {{translation_en}}
 
-### Language code:
+Language code:
 {{language_code}}
 
-### Voice features (per borrower turn):
+Voice features (per borrower turn):
 {{voice_features}}
 
-### Dialect group:
+Dialect group:
 {{dialect_group}}
 
-### Demographics:
+Demographics:
 {{demographics}}
-
-Return ONLY the raw JSON object matching the schema above.
 ```
 
 ### Output JSON schema (Claude's raw response)
@@ -494,14 +525,15 @@ Return ONLY the raw JSON object matching the schema above.
 | `turns[].probabilities` | object | 10 keys (exactly: `Frustration`, `Distress`, `Hostility`, `Avoidance`, `Shame`, `Cooperation`, `Confusion`, `Relief`, `Resignation`, `Deception`), each a float in `[0, 1]`; values sum to `1.0` ± ε |
 | `turns[].emotion` | string | Dominant label — one of the 10 emotions |
 | `turns[].intensity` | number | float in `[0, 1]` — how strongly the dominant emotion is expressed |
-| `turns[].rationale` | string | One short sentence grounded in transcript + audio signals |
+| `turns[].distress_intensity` | number | float in `[0, 1]` — how strongly distress signals are present on this turn, regardless of dominant emotion label. High even on Resignation/Cooperation turns if hardship language or tremor is present. Used by Lambda for the PS bonus-challenge distress escalation check. |
+| `turns[].rationale` | string | One sentence grounded in transcript and/or voice signals |
 | `summary.narrative` | string | 2–4 sentences |
 | `summary.coaching_flags` | string[] | Short actionable flag strings; empty list allowed |
 | `summary.overall_sentiment` | string | Exactly one of: `Positive`, `Negative`, `Neutral`, `Mixed` |
 | `summary.demographic_confidence_trajectory` | object[] | Exactly 5 entries, ordered by `at_turn_index` ascending. Each entry has `at_turn_index`, `timestamp`, 5 dim-level confidence fields (`age_bracket`, `gender`, `education`, `urban_rural`, `region` — each `low`/`medium`/`high`), and a short `note`. |
 | `summary.distress_escalation` | boolean | **Not emitted by Claude.** Set by the Lambda after Claude returns — see "Post-Claude augmentation" below. |
 | `summary.supervisor_alert` | object? | **Lambda-added.** Present only when escalation triggered. Shape: `{ turn_index, timestamp, distress_score, reason }`. |
-| `turns[].distress_flag` | boolean? | **Lambda-added.** `true` only on turns where `probabilities.Distress >= DISTRESS_THRESHOLD` (default 0.80). |
+| `turns[].distress_flag` | boolean? | **Lambda-added.** `true` only on turns where `probabilities.Distress >= 0.50` AND `distress_intensity >= DISTRESS_THRESHOLD` (default 0.80). |
 
 ### Post-Claude augmentation (`call_analysis` Lambda)
 
@@ -521,7 +553,7 @@ After Claude responds, the Lambda walks `turns[]` and appends a rule-based `agen
 | `Deception` | Flag for supervisor review. Do not confront directly. |
 | (anything else) | Continue professionally. |
 
-**Distress escalation (deterministic, Lambda-side).** After `agent_guidance` is appended, the Lambda scans every turn's `probabilities.Distress`. Threshold is read from `DISTRESS_THRESHOLD` env var (default `0.80`). For each turn crossing the threshold, `distress_flag: true` is written onto that turn. The first crossing populates `summary.supervisor_alert` with `{ turn_index, timestamp, distress_score, reason }`. `summary.distress_escalation` is set to `true` if any turn crossed, else `false`. This is PS "Bonus Challenge — distress escalation alert". Threshold is Lambda-tunable without a prompt redeploy.
+**Distress escalation (deterministic, Lambda-side).** After `agent_guidance` is appended, the Lambda evaluates each turn using two signals from Claude's output: `probabilities.Distress` (how likely Distress is the dominant emotion) and `distress_intensity` (how strongly distress signals are present, independent of dominant label). A turn triggers escalation when `probabilities.Distress >= 0.50` AND `distress_intensity >= DISTRESS_THRESHOLD` (env var, default `0.80`). This matches the PS bonus challenge wording ("distress intensity crosses 0.80") while requiring Distress to be at least the plurality emotion. For each triggering turn, `distress_flag: true` is written onto that turn. The first crossing populates `summary.supervisor_alert` with `{ turn_index, timestamp, distress_score, reason }` where `distress_score` is the `distress_intensity` value. `summary.distress_escalation` is `true` if any turn triggered, else `false`. Threshold is Lambda-tunable without a prompt redeploy.
 
 Final per-turn shape in `call_analysis/<base>.json`:
 
@@ -537,6 +569,7 @@ Final per-turn shape in `call_analysis/<base>.json`:
   },
   "emotion": "Distress",
   "intensity": 0.72,
+  "distress_intensity": 0.85,
   "rationale": "Borrower mentions medical hardship; voice tremor elevated in this turn.",
   "agent_guidance": "Shift to empathy mode. Acknowledge hardship before any offer."
 }
@@ -603,9 +636,11 @@ Optional CRM metadata captured at upload time. Any subset of:
     "sample_rate_raw": 8000,        // original file sample rate
     "sample_rate_clean": 16000      // TARGET_SR — what we resampled to
   },
-  "per_turn_features": [            // one entry per speaker=="Borrower" segment
+  "per_turn_features": [            // one entry per speaker=="Borrower" segment, in order
     {
-      "turn_index": 3,              // index in the full transcript segment list (not borrower-only)
+      "turn_index": 3,              // borrower-only 0..N-1 index — joins directly to call_analysis.analysis.turns[].turn_index
+      "start_time": "00:45",        // MM:SS, copied from the source transcript segment
+      "end_time":   "01:02",
       "pitch_variance":   18.42,    // Hz, std-dev of YIN f0 over the turn
       "speech_rate":       3.51,    // onsets per second
       "pause_frequency":   0.44,    // silent-run (≥300ms) count per second
@@ -616,6 +651,8 @@ Optional CRM metadata captured at upload time. Any subset of:
   ]
 }
 ```
+
+`turn_index` is **borrower-only** 0..N-1 — joins 1:1 by index to `call_analysis.analysis.turns[]`. Previously this was the raw transcription-segment index (0, 2, 4, 6, 8, 11, …); changed 2026-04-23 so voice_features and call_analysis agree. `start_time` / `end_time` are included for sanity-check joins.
 
 For turns shorter than 0.25s, all six features are hardcoded to `0.0` except `silence_fraction = 1.0`.
 
@@ -882,7 +919,7 @@ Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_
 - `cleaned_audio_url` — 16 kHz mono WAV from `voice_features` librosa cleanup. `null` until `audio_cleaned/<base>.wav` exists
 - `analysis`, `dialect`, `demographics` — `null` until `call_analysis/<base>.json` has been written
 - `analysis.summary.demographic_confidence_trajectory` — 5-checkpoint array covering PS bonus "confidence rising turn-by-turn"
-- `analysis.summary.distress_escalation` + `analysis.summary.supervisor_alert` — PS bonus distress-trigger, computed Lambda-side (threshold default 0.80 on `probabilities.Distress`)
+- `analysis.summary.distress_escalation` + `analysis.summary.supervisor_alert` — PS bonus distress-trigger, computed Lambda-side (`probabilities.Distress >= 0.50` AND `distress_intensity >= 0.80`)
 - `analysis.turns[].distress_flag` — optional marker on turns that crossed the threshold
 - metadata fields — only present if `metadata/<base>.json` exists
 
