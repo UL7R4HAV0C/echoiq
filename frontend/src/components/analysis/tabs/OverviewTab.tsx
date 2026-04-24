@@ -115,6 +115,17 @@ function EmotionSnapshot({ turns }: { turns: AnalysisTurn[] }) {
 
 const VOICE_KEYS = FEATURE_KEYS
 
+function NotAvailableCard({ title }: { title: string }) {
+  return (
+    <InfoCard title={title}>
+      <div className="flex flex-col items-center justify-center py-6 gap-1.5">
+        <span className="text-sm text-slate-400 font-medium">Not available</span>
+        <span className="text-xs text-slate-300">Requires audio — transcript-only analysis</span>
+      </div>
+    </InfoCard>
+  )
+}
+
 function VoiceFeatureCard({ voiceFeatures }: { voiceFeatures: VoiceFeature[] }) {
   const { rows, count } = useMemo(() => {
     const n = voiceFeatures.length
@@ -437,9 +448,10 @@ export function OverviewTab({ data }: { data: FullResponse }) {
       {/* Row 1: Summary + Voice Features */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <SummaryCard data={data} />
-        {data.voice_features && data.voice_features.length > 0 && (
-          <VoiceFeatureCard voiceFeatures={data.voice_features} />
-        )}
+        {(data.voice_features && data.voice_features.length > 0)
+          ? <VoiceFeatureCard voiceFeatures={data.voice_features} />
+          : <NotAvailableCard title="Voice Features — Borrower (Librosa)" />
+        }
       </div>
 
       {/* Supervisor alert — full width, only when triggered */}
@@ -447,14 +459,23 @@ export function OverviewTab({ data }: { data: FullResponse }) {
 
       {/* Row 2: Dialect + Demographics */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {data.dialect && <DialectCard dialect={data.dialect} />}
-        {data.demographics && <DemographicsCard demographics={data.demographics} />}
+        {data.dialect
+          ? <DialectCard dialect={data.dialect} />
+          : <NotAvailableCard title="Dialect" />
+        }
+        {data.demographics
+          ? <DemographicsCard demographics={data.demographics} />
+          : <NotAvailableCard title="Demographics" />
+        }
       </div>
 
       {/* Row 3: Emotion Snapshot + Communication Quality */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {turns.length >= 2 && <EmotionSnapshot turns={turns} />}
-        {data.communication_quality && <CommunicationCard cq={data.communication_quality} />}
+        {data.communication_quality
+          ? <CommunicationCard cq={data.communication_quality} />
+          : <NotAvailableCard title="Communication Quality" />
+        }
       </div>
     </div>
   )

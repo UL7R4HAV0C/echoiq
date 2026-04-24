@@ -208,36 +208,52 @@ def file_mode(download_dir, prefixes):
 
 def delete_by_alert_ids():
     """
-    Delete all S3 objects matching one or more alert_ids across all prefixes.
-    Searches audio/, transcriptions/, transcriptions_regional/, call_analysis/, compliance/.
+    Delete all S3 objects matching one or more names across all prefixes.
+
+    Accepts either:
+      - alert_id   e.g. DEMO-MOCRMKJX       → matches any file whose basename starts with DEMO-MOCRMKJX__
+      - full stem  e.g. DEMO-MOCRMKJX__transcript → matches that exact stem (any extension) in every folder
+    Comma-separate for multiple: DEMO-MOCRMKJX__transcript,DEMO-ABC123
     """
     print()
-    print("  Delete mode — enter alert_id(s) to delete all related files.")
-    print("  Comma-separated for multiple: TEST-01,TEST-02,EFM-9905-1")
+    print("  Delete mode — enter alert_id(s) or full filename stem(s) to delete across all folders.")
+    print("  alert_id       e.g. DEMO-MOCRMKJX                  → all files for that alert")
+    print("  full stem      e.g. DEMO-MOCRMKJX__transcript       → only that stem in every folder")
+    print("  comma-separate for multiple: DEMO-MOCRMKJX__transcript,DEMO-ABC123")
     print()
 
-    raw = input("  Alert ID(s): ").strip()
+    raw = input("  Name(s): ").strip()
     if not raw:
         print("  Nothing entered. Exiting.")
         return
 
-    alert_ids = [a.strip() for a in raw.split(",") if a.strip()]
-    if not alert_ids:
-        print("  No valid alert IDs. Exiting.")
+    terms = [a.strip() for a in raw.split(",") if a.strip()]
+    if not terms:
+        print("  No valid names. Exiting.")
         return
 
     search_prefixes = ALL_PREFIXES
 
-    print(f"\n  Searching for {len(alert_ids)} alert ID(s) across {len(search_prefixes)} prefixes...")
+    print(f"\n  Searching for {len(terms)} term(s) across {len(search_prefixes)} prefixes...")
 
     matches = []
-    for alert_id in alert_ids:
+    seen_keys = set()
+    for term in terms:
+        is_full_stem = "__" in term
         for prefix in search_prefixes:
             for obj in list_all_objects(prefix):
                 key = obj["Key"]
+                if key in seen_keys:
+                    continue
                 basename = key.split("/")[-1]
-                if basename.startswith(f"{alert_id}__") or basename == f"{alert_id}.json":
+                basename_stem = basename.rsplit(".", 1)[0] if "." in basename else basename
+                if is_full_stem:
+                    matched = basename_stem == term
+                else:
+                    matched = basename.startswith(f"{term}__") or basename == f"{term}.json"
+                if matched:
                     matches.append(obj)
+                    seen_keys.add(key)
 
     if not matches:
         print("  No files found for the given alert ID(s).")
@@ -294,7 +310,7 @@ def print_menu(prefixes, root_objects):
     print("    a        — download everything")
     print("    1,3      — download specific folders (comma-separated)")
     print("    f        — find & download all files by filename / alert_id")
-    print("    d        — delete all files by alert_id(s)")
+    print("    d        — delete files by alert_id or full filename stem (across all folders)")
     print("    q        — quit")
     print()
 

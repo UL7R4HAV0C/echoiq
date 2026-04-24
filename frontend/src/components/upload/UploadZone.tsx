@@ -1,22 +1,26 @@
 import { useRef, useState, DragEvent } from 'react'
-import { Upload } from 'lucide-react'
+import { Upload, FileText } from 'lucide-react'
 
-const ACCEPTED_EXTENSIONS = ['.mp3', '.wav', '.mp4', '.m4a', '.flac']
+const AUDIO_EXTENSIONS = ['.mp3', '.wav']
+const TRANSCRIPT_EXTENSIONS = ['.json']
+
+export type UploadMode = 'audio' | 'transcript'
 
 interface Props {
+  mode: UploadMode
   onFile: (file: File) => void
 }
 
-export function UploadZone({ onFile }: Props) {
+export function UploadZone({ mode, onFile }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const accepted = mode === 'audio' ? AUDIO_EXTENSIONS : TRANSCRIPT_EXTENSIONS
+
   function validate(file: File): string | null {
     const ext = '.' + file.name.split('.').pop()?.toLowerCase()
-    return ACCEPTED_EXTENSIONS.includes(ext)
-      ? null
-      : `Unsupported format. Accepted: ${ACCEPTED_EXTENSIONS.join(', ')}`
+    return accepted.includes(ext) ? null : `Unsupported format. Accepted: ${accepted.join(', ')}`
   }
 
   function handleFile(file: File) {
@@ -32,6 +36,12 @@ export function UploadZone({ onFile }: Props) {
     const file = e.dataTransfer.files[0]
     if (file) handleFile(file)
   }
+
+  const Icon = mode === 'audio' ? Upload : FileText
+  const label = mode === 'audio' ? 'Drop audio file here' : 'Drop transcript JSON here'
+  const hint = mode === 'audio'
+    ? `or click to browse · ${AUDIO_EXTENSIONS.join(' · ')}`
+    : 'or click to browse · .json'
 
   return (
     <div>
@@ -49,13 +59,11 @@ export function UploadZone({ onFile }: Props) {
       >
         <div className="flex flex-col items-center gap-3">
           <div className="w-12 h-12 bg-brand-50 rounded-xl flex items-center justify-center">
-            <Upload className="w-6 h-6 text-brand-600" />
+            <Icon className="w-6 h-6 text-brand-600" />
           </div>
           <div>
-            <p className="font-semibold text-slate-700">Drop audio file here</p>
-            <p className="text-sm text-slate-400 mt-0.5">
-              or click to browse · {ACCEPTED_EXTENSIONS.join(' · ')}
-            </p>
+            <p className="font-semibold text-slate-700">{label}</p>
+            <p className="text-sm text-slate-400 mt-0.5">{hint}</p>
           </div>
         </div>
       </div>
@@ -63,7 +71,7 @@ export function UploadZone({ onFile }: Props) {
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPTED_EXTENSIONS.join(',')}
+        accept={accepted.join(',')}
         className="hidden"
         onChange={e => { const f = e.target.files?.[0]; if (f) handleFile(f) }}
       />

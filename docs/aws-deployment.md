@@ -4,9 +4,10 @@ Region: `ap-south-1` (Mumbai). Account: `123456789012`.
 
 ## Resources
 
-- **Lambdas (9)** — `EchoIQ_*` prefix. 7 zip + 2 container (`voice_features`, partially `call_analysis` via container for future use).
-- **API Gateways (2)** — `EchoIQ_upload_api` (presigned URL + metadata) and `EchoIQ_results_api` (GET endpoints).
+- **Lambdas (10)** — `EchoIQ_*` prefix. 8 zip + 2 container (`voice_features`, partially `call_analysis` via container for future use). Includes `EchoIQ_text_analysis` (transcript-only path, invoked async by `receive_and_upload` on `POST /upload-transcription`).
+- **API Gateways (2)** — `EchoIQ_upload_api` (presigned URL + metadata + transcript upload) and `EchoIQ_results_api` (GET endpoints).
 - **S3 bucket** — `echoiq-demo-bucket` with 8 prefixes (`audio/`, `audio_cleaned/`, `transcriptions/`, `voice_features/`, `dialect_demographics/`, `call_analysis/`, `metadata/`, `fusion/`). EventBridge notifications enabled.
+- **Frontend** — S3 bucket `echoiq-demo-bucket-frontend` + CloudFront distribution `EDISTID12345XX`. Live at `https://d1234567890abc.cloudfront.net`. State saved in `scripts/frontend_deploy_state.json`.
 - **EventBridge rules** — `EchoIQ_trigger_dialect_demographics` (fires dialect on transcriptions writes) and `EchoIQ_trigger_call_analysis_on_dialect` (fires call_analysis when dialect lands — race-safe fan-in).
 - **Bedrock prompt** — `EchoIQ_echoiq_emotion_analysis` (ID `PROMPTID01`). Lambda uses `DRAFT` version to pull latest without redeploy.
 - **IAM role** — `EchoIQ_echoiq_lambda_role` attached to every Lambda.
@@ -26,7 +27,7 @@ python backend/lambdas/scripts/setup_api_gateways.py
 
 ### Iterative deploy (what you use daily)
 
-Deploy all 9 Lambdas:
+Deploy all 10 Lambdas:
 ```
 python backend/lambdas/scripts/deploy_all.py
 ```
@@ -73,7 +74,8 @@ Any Lambda dir containing a `requirements.txt` has its deps vendored into the zi
 | Script | Purpose |
 |---|---|
 | `list_openai_models.py` | Lists OpenAI models available to your key, grouped by audio-capable / realtime / text / other. Used once to pick `OPENAI_MODEL_*` values. |
-| `download_s3.py` | Interactive S3 browser — download by prefix, by filename/alert_id, or delete by alert_id(s). Points at `echoiq-demo-bucket`. |
+| `download_s3.py` | Interactive S3 browser — download by prefix, by filename/alert_id, or delete by alert_id(s) or full filename stem. Points at `echoiq-demo-bucket`. |
+| `deploy_frontend.py` | Builds the Vite frontend and deploys to S3 + CloudFront. First run creates resources; re-runs reuse existing bucket/distribution and invalidate cache. |
 | `clear_logs.py` | Wipes CloudWatch log groups for the Lambdas. |
 | `tail.py` / `logs.py` | Tail log groups without needing the full CloudWatch console. |
 | `batch_upload.py` | Bulk seed audio into `audio/` for testing. |

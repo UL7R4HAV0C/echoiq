@@ -98,6 +98,7 @@ def upsert_api(name: str, routes: list[tuple[str, str]]) -> str:
 upload_ep = upsert_api("EchoIQ_upload_api", [
     ("POST /upload", "EchoIQ_receive_and_upload"),
     ("POST /metadata/{alert_id}", "EchoIQ_receive_and_upload"),
+    ("POST /upload-transcription", "EchoIQ_receive_and_upload"),
     ("GET /presigned-url", "EchoIQ_presigned_url"),
 ])
 

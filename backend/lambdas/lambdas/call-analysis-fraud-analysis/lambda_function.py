@@ -146,8 +146,9 @@ def process_file(key: str) -> None:
     # Condition: Distress is dominant (probability >= 0.50) AND distress_intensity >= threshold.
     supervisor_alert = None
     for turn in claude_out.get("turns", []):
-        distress_prob = float(turn.get("probabilities", {}).get("Distress", 0.0))
-        distress_intensity = float(turn.get("distress_intensity", 0.0))
+        probs = turn.get("probabilities") or {}
+        distress_prob = float(probs.get("Distress") or 0.0)
+        distress_intensity = float(turn.get("distress_intensity") or 0.0)
         if distress_prob >= 0.50 and distress_intensity >= DISTRESS_THRESHOLD:
             turn["distress_flag"] = True
             if supervisor_alert is None:
