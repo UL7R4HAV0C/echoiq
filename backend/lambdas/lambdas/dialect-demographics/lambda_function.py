@@ -39,12 +39,12 @@ _openai = OpenAI(api_key=OPENAI_API_KEY)
 
 
 def _audio_tiers(gemini_primary: str, gemini_stable: str) -> list:
-    """Build a 4-tier audio fallback chain. OpenAI uses the same audio model at both tiers."""
+    """Build a 4-tier audio fallback chain. OpenAI first, Gemini as fallback."""
     return [
-        ("gemini", gemini_primary,           2),
-        ("openai", OPENAI_MODEL_AUDIO,       2),
-        ("gemini", gemini_stable,            1),
+        ("openai", OPENAI_MODEL_AUDIO,        2),
+        ("gemini", gemini_primary,            2),
         ("openai", OPENAI_MODEL_AUDIO_STABLE, 1),
+        ("gemini", gemini_stable,             1),
     ]
 
 
@@ -65,21 +65,39 @@ def build_prompt() -> str:
     groups = " | ".join(DIALECT_GROUPS)
     return f"""You are analysing an Indian debt-collections call recording.
 
-Return TWO things about the BORROWER (not the agent):
+Return TWO things about the BORROWER (not the agent).
+
+---
+
+## CRITICAL RULE — classify on SPEECH only, never on location mentions
+
+A borrower may say "main Mumbai mein rehta hoon" (I live in Mumbai) or mention any city, state, or address.
+IGNORE all of this. People migrate, relocate, and work far from their origins.
+Your classification must be based ENTIRELY on how the borrower's speech sounds — phonetics, prosody, consonant articulation, vowel quality — NOT on any place name or self-reported location they mention.
+
+---
 
 ## Dialect classification
 Pick one of: {groups}
 
-Markers reference:
-- Hindi_UP_Bihar: Bhojpuri influence, verb-final structure, retroflex consonants
-- Hindi_Rajasthan_MP: Marwari/Malwi influence, distinct vowel patterns
-- Hindi_Delhi_NCR: urban code-switching, English-heavy Hinglish, fast pace
-- Tamil_influenced: SOV in English, retroflex consonants, distinctive rhythm
-- Telugu_influenced: formal register, vowel elongation, deliberate pacing
-- Bengali_influenced: soft consonants, rising intonation
-- Marathi_influenced: Mumbai Hindi particles, nasal vowels, fast cadence
-- Gujarati_influenced: specific politeness markers, soft consonants
-- Kannada_influenced: distinct stress pattern, formal honorifics
+Use ONLY these acoustic and phonetic signals to classify — listen carefully to each:
+
+| Group | Phonetic signals to listen for |
+|---|---|
+| Hindi_UP_Bihar | Strong retroflex consonants (ट, ड, ण); Bhojpuri-style verb endings (-ta, -is); nasalised vowels; "हs" or "बा" particles; slower deliberate cadence |
+| Hindi_Rajasthan_MP | Marwari/Malwi vowel lengthening; distinctive /ɛ/ → /a/ substitution; "थारो/म्हारो" style possessives; soft palatal fricatives |
+| Hindi_Delhi_NCR | Dense English code-switching mid-sentence; fast clipped pace; reduced aspiration on stops; "yaar", "bhai", "matlab" filler words; flat prosody |
+| Tamil_influenced | Alveolar /t/ and /n/ (not retroflex); strong SOV word order bleeding into Hindi; distinctive syllable-timed rhythm; retroflex /ɭ/ and /ɻ/ in native words |
+| Telugu_influenced | Vowel-final consonant clusters; deliberate pacing with vowel elongation before stops; formal register; geminate consonants |
+| Bengali_influenced | Soft unaspirated stops (no strong /kh/ /gh/); rising intonation at turn ends; /v/ → /b/ substitution; nasal vowel harmony |
+| Marathi_influenced | Final-schwa deletion; nasal vowels; fast staccato cadence; Mumbai Hindi particles ("kay", "na", "re"); /ɭ/ retroflex lateral |
+| Gujarati_influenced | Soft breathy voice quality; distinctive /ɛ/ vowels; polite particle "ne/na" after verbs; mid-sentence pitch drop |
+| Kannada_influenced | Distinct stress on first syllable; formal honorific endings; /ɭ/ lateral retroflex; deliberate inter-word pauses |
+| unknown | Accent is unclear, too short, or signals are contradictory across dimensions |
+
+Each `dialect_markers` entry must name a specific phonetic or prosodic feature you actually heard — e.g. "retroflex /ɳ/ on 'nahi'", "vowel elongation before stops", "Bhojpuri -ta verb ending". Never list a location or city name as a marker.
+
+---
 
 ## Demographic inference — all 5 dims, each with confidence + disclaimer
 Every dimension MUST include `value`, `confidence` (low | medium | high), and `confidence_note`.
@@ -91,7 +109,9 @@ Dimensions:
 - gender:         Male | Female | Uncertain
 - education:      Primary | Secondary | Graduate | Post-graduate
 - urban_rural:    Urban | Semi-urban | Rural
-- region:         State-level inference (e.g. Maharashtra, Tamil Nadu, Delhi)
+- region:         Infer state of linguistic origin from accent — NOT from any mentioned address or city. If unclear, use "unknown" with low confidence.
+
+---
 
 ## Output — raw JSON only, no markdown
 
@@ -99,8 +119,8 @@ Dimensions:
   "dialect": {{
     "dialect_group": "Hindi_UP_Bihar",
     "confidence": "medium",
-    "dialect_markers": ["list of observed markers"],
-    "notes": "brief free-text notes"
+    "dialect_markers": ["list of specific phonetic/prosodic features heard"],
+    "notes": "brief free-text notes on the acoustic evidence"
   }},
   "demographics": {{
     "age_bracket":  {{"value": "36-50",     "confidence": "medium", "confidence_note": "{DISCLAIMER}"}},

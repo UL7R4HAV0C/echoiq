@@ -368,44 +368,6 @@ function CommunicationCard({ cq }: { cq: CommunicationQuality }) {
   )
 }
 
-function SupervisorAlertCard({ data }: { data: FullResponse }) {
-  const alert = data.analysis?.summary?.supervisor_alert
-  if (!alert) return null
-
-  return (
-    <InfoCard title="Supervisor Alert">
-      <div className="flex items-start gap-3 mb-4">
-        <div className="w-9 h-9 bg-red-50 rounded-lg flex items-center justify-center shrink-0">
-          <AlertTriangle className="w-4 h-4 text-red-500" />
-        </div>
-        <div>
-          <div className="text-sm font-semibold text-red-700 mb-0.5">Distress Escalation Triggered</div>
-          <div className="text-xs text-slate-400">{alert.timestamp} · Turn {alert.turn_index}</div>
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-3 mb-3">
-        <div>
-          <div className="text-xs text-slate-400 mb-0.5">Distress Score</div>
-          <div className="flex items-center gap-2">
-            <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full rounded-full bg-red-400"
-                style={{ width: `${Math.round(alert.distress_score * 100)}%` }}
-              />
-            </div>
-            <span className="text-sm font-semibold text-red-600 shrink-0">
-              {Math.round(alert.distress_score * 100)}%
-            </span>
-          </div>
-        </div>
-      </div>
-      <div>
-        <div className="text-xs text-slate-400 mb-1">Reason</div>
-        <p className="text-sm text-slate-700 leading-relaxed">{alert.reason}</p>
-      </div>
-    </InfoCard>
-  )
-}
 
 function SummaryCard({ data }: { data: FullResponse }) {
   const summary = data.analysis!.summary
@@ -454,8 +416,6 @@ export function OverviewTab({ data }: { data: FullResponse }) {
         }
       </div>
 
-      {/* Supervisor alert — full width, only when triggered */}
-      {data.analysis?.summary?.supervisor_alert && <SupervisorAlertCard data={data} />}
 
       {/* Row 2: Dialect + Demographics */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
