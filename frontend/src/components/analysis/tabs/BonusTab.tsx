@@ -173,7 +173,8 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
   const distressFlags = data.analysis?.turns.filter(t => t.distress_flag) ?? []
   const turns = data.analysis?.turns ?? []
 
-  const distressScores = turns.map(t => t.distress_intensity ?? t.probabilities.Distress ?? 0)
+  const hasDistressIntensity = turns.some(t => t.distress_intensity != null)
+  const distressScores = turns.map(t => t.distress_intensity ?? 0)
   const maxDistress = Math.max(...distressScores, 0)
 
   return (
@@ -214,11 +215,18 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
 
         {/* Distress score bar chart */}
         {turns.length > 0 && (
-          <DistressBarChart
-            turns={turns}
-            distressScores={distressScores}
-            distressFlags={distressFlags}
-          />
+          hasDistressIntensity ? (
+            <DistressBarChart
+              turns={turns}
+              distressScores={distressScores}
+              distressFlags={distressFlags}
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center py-8 gap-1.5 bg-slate-50 border border-slate-100 rounded-xl">
+              <span className="text-sm text-slate-400 font-medium">Not available</span>
+              <span className="text-xs text-slate-300">Distress intensity requires audio — transcript-only analysis</span>
+            </div>
+          )
         )}
 
         {/* Result for this call */}

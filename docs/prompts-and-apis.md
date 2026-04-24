@@ -757,6 +757,34 @@ Exactly one of `audio_url` / `audio_data` must be present.
 
 ---
 
+---
+
+### `POST /upload-transcription` → `EchoIQ_receive_and_upload`
+
+Transcript-only upload path — no audio required. Saves the transcript to `transcriptions/` and invokes `EchoIQ_text_analysis` async. Analysis is written to `call_analysis/` with `dialect: null`, `demographics: null`, `communication_quality: null`, and all voice features absent (`intensity: null`, `distress_intensity: null` per turn).
+
+#### Request body (JSON)
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `alert_id` | string | yes | `^[a-zA-Z0-9_-]+$`. Auto-generated as `DEMO-<ts>` by the frontend if omitted by the caller. |
+| `transcription` | object | yes | Must contain `segments: [{speaker, text, start_time, end_time}]` |
+| `language_code` | string | no | BCP-47 (e.g. `hi-IN`). Falls back to `en-IN`. |
+| `account_holder_name` | string | no | Stored in the transcript JSON. |
+| `call_time` | string | no | ISO-8601 recommended. |
+
+#### 200 Response
+
+```json
+{ "success": true, "alert_id": "DEMO-XXXXX", "message": "Transcript received — analysis started." }
+```
+
+#### Error responses
+
+Same shape as `POST /upload`. Key codes: `MISSING_ALERT_ID`, `INVALID_ALERT_ID`, `MISSING_TRANSCRIPTION`, `MISSING_SEGMENTS`.
+
+---
+
 ### `GET /presigned-url` → `EchoIQ_presigned_url`
 
 Client-side direct-upload path. Recommended for files > 6 MB or when avoiding double-hop through Lambda.

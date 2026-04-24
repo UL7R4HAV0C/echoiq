@@ -84,7 +84,12 @@ CONFIGS = [
         "name": "EchoIQ_receive_and_upload",
         "dir": "receive-and-upload-fraud-analysis",
         "type": "zip",
-        "env": {"S3_INPUT_PREFIX": "audio/", "METADATA_PREFIX": "metadata/"},
+        "env": {
+            "S3_INPUT_PREFIX": "audio/",
+            "METADATA_PREFIX": "metadata/",
+            "TRANSCRIPTIONS_PREFIX": "transcriptions/",
+            "TEXT_ANALYSIS_LAMBDA": "EchoIQ_text_analysis",
+        },
         "timeout": 60,
     },
     {
@@ -193,6 +198,20 @@ CONFIGS = [
                 "METADATA_PREFIX": "metadata/"},
         "timeout": 60,
         "memory": 512,
+    },
+    {
+        "name": "EchoIQ_text_analysis",
+        "dir": "text-analysis",
+        "type": "zip",
+        "env": {
+            "TRX_PREFIX": "transcriptions/",
+            "OUTPUT_PREFIX": "call_analysis/",
+            "PROMPT_ARN": os.environ["BEDROCK_EMOTION_PROMPT_ARN"],
+            "PROMPT_VERSION": os.environ["BEDROCK_EMOTION_PROMPT_VERSION"],
+            "BEDROCK_MODEL_ID": os.environ["BEDROCK_MODEL_ID"],
+        },
+        "timeout": 900,
+        "memory": 1024,
     },
 ]
 

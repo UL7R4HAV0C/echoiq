@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { UploadZone } from '@/components/upload/UploadZone'
-import { SampleChips } from '@/components/upload/SampleChips'
+import { UploadZone, type UploadMode } from '@/components/upload/UploadZone'
 import { ProcessingSpinner } from '@/components/upload/ProcessingSpinner'
-import { uploadAudio, getFullAnalysis } from '@/lib/api'
+import { uploadAudio, uploadTranscript } from '@/lib/api'
 
 type Phase = 'input' | 'uploading' | 'processing'
 
@@ -16,13 +15,27 @@ export function UploadPage() {
   const navigate = useNavigate()
   const [phase, setPhase] = useState<Phase>('input')
   const [alertId, setAlertId] = useState(generateAlertId)
+  const [mode, setMode] = useState<UploadMode>('audio')
   const [error, setError] = useState<string | null>(null)
 
   async function handleFile(file: File) {
     setError(null)
     setPhase('uploading')
     try {
-      await uploadAudio(alertId, file)
+      if (mode === 'audio') {
+        await uploadAudio(alertId, file)
+      } else {
+        const text = await file.text()
+        let parsed: object
+        try {
+          parsed = JSON.parse(text)
+        } catch {
+          setError('Invalid JSON file. Please upload a valid transcript JSON.')
+          setPhase('input')
+          return
+        }
+        await uploadTranscript(alertId, parsed)
+      }
       setPhase('processing')
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error_message?: string } } })
@@ -30,21 +43,6 @@ export function UploadPage() {
       setError(msg)
       setPhase('input')
     }
-  }
-
-  async function handleSampleSelect(sampleAlertId: string) {
-    setError(null)
-    try {
-      const data = await getFullAnalysis(sampleAlertId)
-      if (data.analysis) {
-        navigate(`/calls/${sampleAlertId}`)
-        return
-      }
-    } catch {
-      // not ready yet — fall through
-    }
-    setAlertId(sampleAlertId)
-    setPhase('processing')
   }
 
   function handleProcessingError(msg: string) {
@@ -56,8 +54,8 @@ export function UploadPage() {
   return (
     <main className="max-w-lg mx-auto px-6 py-12">
       <div className="mb-8">
-        <h1 className="text-2xl font-semibold text-slate-900 mb-1">Upload Call Recording</h1>
-        <p className="text-sm text-slate-400">WAV or MP3 · up to 10 minutes</p>
+        <h1 className="text-2xl font-semibold text-slate-900 mb-1">Upload Call</h1>
+        <p className="text-sm text-slate-400">Audio recording or transcript JSON</p>
       </div>
 
       {error && (
@@ -67,10 +65,10 @@ export function UploadPage() {
       )}
 
       {phase === 'input' && (
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-6">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">
-              Alert ID{' '}
+              Account Number{' '}
               <span className="text-slate-400 font-normal">(auto-generated, editable)</span>
             </label>
             <input
@@ -81,16 +79,26 @@ export function UploadPage() {
               placeholder="DEMO-XXXXX"
             />
           </div>
-          <UploadZone onFile={handleFile} />
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-slate-200" />
-            </div>
-            <div className="relative flex justify-center text-xs text-slate-400 uppercase tracking-widest">
-              <span className="bg-slate-50 px-3">or</span>
-            </div>
+
+          {/* Mode toggle */}
+          <div className="flex gap-2 bg-slate-100 rounded-lg p-1">
+            {(['audio', 'transcript'] as UploadMode[]).map(m => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={[
+                  'flex-1 py-2 px-4 text-sm font-medium rounded-md transition-all',
+                  mode === m
+                    ? 'bg-white text-brand-600 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700',
+                ].join(' ')}
+              >
+                {m === 'audio' ? 'Audio File' : 'Transcript JSON'}
+              </button>
+            ))}
           </div>
-          <SampleChips onSelect={handleSampleSelect} />
+
+          <UploadZone mode={mode} onFile={handleFile} />
         </div>
       )}
 
