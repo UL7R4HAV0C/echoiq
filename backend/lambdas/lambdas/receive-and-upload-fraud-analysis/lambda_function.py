@@ -42,7 +42,7 @@ def lambda_handler(event, context):
     print("Received event:", json.dumps(event))
 
     try:
-        path = (event.get("resource") or event.get("path") or "").rstrip("/")
+        path = (event.get("resource") or event.get("rawPath") or event.get("path") or "").rstrip("/")
 
         if path == "/upload":
             return handle_upload(event)
