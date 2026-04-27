@@ -13,9 +13,8 @@ const resultsApi = axios.create({
 })
 
 
-export async function uploadTranscript(alertId: string, transcriptJson: object): Promise<UploadResponse> {
-  await uploadApi.post('/upload-transcription', { alert_id: alertId, ...transcriptJson })
-  return { success: true, alert_id: alertId, s3_key: '', message: 'Transcript uploaded.' }
+export async function postMetadata(alertId: string, metadata: Record<string, string>): Promise<void> {
+  await uploadApi.post(`/metadata/${alertId}`, metadata)
 }
 
 export async function uploadAudio(alertId: string, file: File): Promise<UploadResponse> {

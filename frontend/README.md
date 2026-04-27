@@ -330,20 +330,23 @@ Centered, `max-w-lg`, `py-12`.
 - Auto-generates a `DEMO-<base36-timestamp>` ID on load
 - Editable, monospace font, `border-slate-200 rounded-lg`, `focus:ring-2 focus:ring-brand-500`
 
-**Mode toggle (Audio File / Transcript JSON):**
-- Segmented control: `bg-slate-100 rounded-lg`, active mode gets `bg-white text-brand-600 shadow-sm`
-- Audio mode accepts `.mp3`, `.wav`
-- Transcript mode accepts `.json`
-
 **Upload Zone (`UploadZone.tsx`):**
+- Audio-only — accepts `.mp3`, `.wav`
 - Drag-and-drop + click-to-browse
 - Rest state: `border-2 border-dashed border-brand-200 bg-white rounded-xl p-12`
 - Dragging / hover: `border-brand-600 bg-brand-50`
-- Icon: `Upload` (audio mode) or `FileText` (transcript mode) in `bg-brand-50 rounded-xl`
+- `Upload` icon in `bg-brand-50 rounded-xl`
+
+**Metadata accordion (optional):**
+- Collapsed by default — `border border-slate-200 rounded-xl` with chevron toggle
+- Expands to a `<table>` of key–value rows; columns locked to equal width via `w-1/2` headers
+- "Add field" button appends a new empty row; × removes a row
+- Only rows with both key and value filled are sent
+- After audio upload succeeds, non-empty metadata is posted via `POST /metadata/{alert_id}`
 
 **Upload flow:**
-1. Audio mode: `GET /presigned-url` → `PUT` file directly to S3 presigned URL
-2. Transcript mode: `POST /upload-transcription` with JSON body
+1. `GET /presigned-url` → `PUT` file directly to S3 presigned URL
+2. If metadata rows are filled: `POST /metadata/{alert_id}`
 3. Phase transitions: `input` → `uploading` (spinner) → `processing` (`ProcessingSpinner`)
 
 **Processing Spinner (`ProcessingSpinner.tsx`):**
@@ -509,13 +512,13 @@ Two axios instances:
 
 | Instance | Env var | Endpoints |
 |---|---|---|
-| `uploadApi` | `VITE_UPLOAD_API_URL` | POST /upload, POST /upload-transcription, GET /presigned-url |
+| `uploadApi` | `VITE_UPLOAD_API_URL` | GET /presigned-url, POST /metadata/:alert_id |
 | `resultsApi` | `VITE_RESULTS_API_URL` | GET /full/:alert_id, GET /list, GET /summary |
 
 | Function | Method | Purpose |
 |---|---|---|
 | `uploadAudio(alertId, file)` | GET presigned-url → PUT to S3 | Upload audio directly to S3 via presigned URL |
-| `uploadTranscript(alertId, json)` | POST /upload-transcription | Upload transcript JSON for text-only analysis path |
+| `postMetadata(alertId, metadata)` | POST /metadata/:alert_id | Attach free-form key–value metadata after audio upload |
 | `getFullAnalysis(alertId)` | GET /full/:alert_id | Fetch merged pipeline output (all tabs) |
 | `getList(page, pageSize)` | GET /list | Paginated call list (home page) |
 | `getSummary()` | GET /summary | Aggregated stats for stat strip |
