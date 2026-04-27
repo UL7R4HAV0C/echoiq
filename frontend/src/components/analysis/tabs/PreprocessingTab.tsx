@@ -5,7 +5,7 @@ export function PreprocessingTab({ data }: { data: FullResponse }) {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <div className="bg-white border border-slate-200 rounded-xl p-5">
+      <div className="bg-white border border-slate-200 rounded-lg p-5">
         <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">
           Audio Preprocessing
         </h3>
@@ -36,7 +36,7 @@ export function PreprocessingTab({ data }: { data: FullResponse }) {
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-5">
+      <div className="bg-white border border-slate-200 rounded-lg p-5">
         <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">
           Audio Comparison
         </h3>

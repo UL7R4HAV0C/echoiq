@@ -6,7 +6,7 @@ import { CONFIDENCE_STYLE, SENTIMENT_STYLE, EMOTION_HEX, FEATURE_META, FEATURE_K
 
 function InfoCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5">
+    <div className="bg-white border border-slate-200 rounded-lg p-5">
       <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-4">{title}</h3>
       {children}
     </div>
@@ -161,7 +161,7 @@ function VoiceFeatureCard({ voiceFeatures }: { voiceFeatures: VoiceFeature[] }) 
           return (
             <div
               key={key}
-              className={`rounded-xl p-3.5 flex flex-col gap-1 ${isAlert ? 'bg-red-50 border border-red-100' : 'bg-slate-50 border border-slate-100'}`}
+              className={`rounded-lg p-3.5 flex flex-col gap-1 ${isAlert ? 'bg-red-50 border border-red-100' : 'bg-slate-50 border border-slate-100'}`}
             >
               <span className="text-xs text-slate-400 font-medium">{label}</span>
               <div className="flex items-baseline gap-1.5 mt-1">
@@ -200,7 +200,7 @@ function DialectCard({ dialect }: { dialect: Dialect }) {
   return (
     <InfoCard title="Dialect">
       {/* Group name + confidence */}
-      <div className="bg-brand-50 border border-brand-100 rounded-xl px-4 py-3 mb-4 flex items-center justify-between">
+      <div className="bg-brand-50 border border-brand-100 rounded-lg px-4 py-3 mb-4 flex items-center justify-between">
         <span className="text-base font-semibold text-brand-900">
           {dialect.dialect_group.replace(/_/g, ' ')}
         </span>
@@ -224,7 +224,7 @@ function DialectCard({ dialect }: { dialect: Dialect }) {
 
       {/* Notes */}
       {dialect.notes && (
-        <div className="bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 mb-1">
+        <div className="bg-slate-50 border border-slate-100 rounded-lg px-4 py-3 mb-1">
           <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Evidence</div>
           <p className="text-xs text-slate-600 leading-relaxed">{dialect.notes}</p>
         </div>

@@ -8,7 +8,7 @@ export function PageHeader({ data }: { data: FullResponse }) {
   return (
     <div className="bg-brand-50 border-b border-brand-100 px-6 py-5">
       {hasEscalation && (
-        <div className="mb-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-center gap-2 text-red-700 text-sm font-medium">
+        <div className="mb-4 bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-center gap-2 text-red-700 text-sm font-medium">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           Distress escalation detected — supervisor alert triggered
         </div>

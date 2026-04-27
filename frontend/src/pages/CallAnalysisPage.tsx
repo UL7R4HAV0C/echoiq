@@ -62,7 +62,7 @@ export function CallAnalysisPage() {
     <div className="pb-20">
       <PageHeader data={data} />
       <TabBar active={activeTab} onChange={setActiveTab} />
-      <div className="max-w-5xl mx-auto px-6 py-6">
+      <div className="max-w-6xl mx-auto px-6 py-6">
         {activeTab === 'overview'      && <OverviewTab data={data} />}
         {activeTab === 'turns'         && <TurnByTurnTab data={data} />}
         {activeTab === 'arc'           && <EmotionalArcTab data={data} />}

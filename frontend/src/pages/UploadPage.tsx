@@ -70,7 +70,7 @@ export function UploadPage() {
       </div>
 
       {error && (
-        <div className="mb-6 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-4 py-3">
+        <div className="mb-6 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-4 py-3">
           {error}
         </div>
       )}
@@ -96,7 +96,7 @@ export function UploadPage() {
           <UploadZone onFile={handleFile} />
 
           {/* Optional metadata */}
-          <div className="border border-slate-200 rounded-xl overflow-hidden">
+          <div className="border border-slate-200 rounded-lg overflow-hidden">
             <button
               type="button"
               onClick={() => setMetaOpen(o => !o)}

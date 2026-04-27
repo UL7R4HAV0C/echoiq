@@ -17,7 +17,7 @@ export function SampleChips({ onSelect }: Props) {
           <button
             key={call.alert_id}
             onClick={() => onSelect(call.alert_id)}
-            className="flex items-center justify-between w-full text-left bg-white border border-slate-200 rounded-xl px-5 py-4 hover:border-brand-300 hover:bg-brand-50 hover:shadow-sm transition-all"
+            className="flex items-center justify-between w-full text-left bg-white border border-slate-200 rounded-lg px-5 py-4 hover:border-brand-300 hover:bg-brand-50 hover:shadow-sm transition-all"
           >
             <div>
               <div className="text-sm font-medium text-slate-800">{call.label}</div>
