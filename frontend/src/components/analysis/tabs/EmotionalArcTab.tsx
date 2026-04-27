@@ -6,7 +6,7 @@ import { EMOTION_HEX, getEmotionStyle } from '@/lib/utils'
 
 function StatPill({ label, value, dot }: { label: string; value: string; dot?: string }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex items-center gap-3">
+    <div className="bg-white border border-slate-200 rounded-lg px-5 py-4 flex items-center gap-3">
       {dot && <span className="w-3 h-3 rounded-full shrink-0" style={{ background: dot }} />}
       <div>
         <div className="text-xs text-slate-400 font-medium uppercase tracking-wide mb-0.5">{label}</div>
@@ -23,7 +23,7 @@ function TurnRow({ turn, index }: { turn: AnalysisTurn; index: number }) {
 
   return (
     <div className={[
-      'border rounded-xl border-l-4 bg-white',
+      'border rounded-lg border-l-4 bg-white',
       style.leftBorder, style.border,
       turn.distress_flag ? 'ring-1 ring-red-200' : '',
     ].join(' ')}>
@@ -87,7 +87,7 @@ function TurnRow({ turn, index }: { turn: AnalysisTurn; index: number }) {
 
 function Section({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-6">
+    <div className="bg-white border border-slate-200 rounded-lg p-6">
       <div className="mb-5">
         <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{title}</h3>
         {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
@@ -176,7 +176,7 @@ function DistressBarChart({
         </div>
       </div>
 
-      <div className={`mt-3 rounded-xl border px-4 py-3 transition-all duration-150 ${
+      <div className={`mt-3 rounded-lg border px-4 py-3 transition-all duration-150 ${
         activeTurn
           ? distressFlags.some(f => f.turn_index === activeTurn.turn_index)
             ? 'bg-red-50 border-red-200'
@@ -270,7 +270,7 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
               { step: '2', heading: 'Threshold at 80%', body: 'When distress intensity crosses 80% and Distress is the dominant emotion, the turn is flagged and a supervisor alert is raised.' },
               { step: '3', heading: 'Alert raised', body: 'The supervisor receives the turn number, timestamp, distress intensity, and the reason.' },
             ].map(({ step, heading, body }) => (
-              <div key={step} className="bg-slate-50 border border-slate-100 rounded-xl p-4">
+              <div key={step} className="bg-slate-50 border border-slate-100 rounded-lg p-4">
                 <div className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-xs font-bold flex items-center justify-center mb-2.5">
                   {step}
                 </div>
@@ -285,7 +285,7 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
           hasDistressIntensity ? (
             <DistressBarChart turns={turns} distressScores={distressScores} distressFlags={distressFlags} />
           ) : (
-            <div className="flex flex-col items-center justify-center py-8 gap-1.5 bg-slate-50 border border-slate-100 rounded-xl">
+            <div className="flex flex-col items-center justify-center py-8 gap-1.5 bg-slate-50 border border-slate-100 rounded-lg">
               <span className="text-sm text-slate-400 font-medium">Not available</span>
               <span className="text-xs text-slate-300">Distress intensity requires audio — transcript-only analysis</span>
             </div>
@@ -296,18 +296,18 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
           <div className="text-xs font-medium text-slate-400 uppercase tracking-wide mb-2.5">Result for this call</div>
           {escalated ? (
             <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
                 <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
                 <span className="text-sm font-semibold text-red-700">Distress escalation triggered</span>
                 <span className="text-xs text-red-500 ml-auto">{distressFlags.length} turn{distressFlags.length !== 1 ? 's' : ''} flagged</span>
               </div>
               {alert && (
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-white border border-slate-100 rounded-xl p-4">
+                  <div className="bg-white border border-slate-100 rounded-lg p-4">
                     <div className="text-xs text-slate-400 mb-1">Triggered at</div>
                     <div className="text-sm font-semibold text-slate-800">Turn {alert.turn_index} · {alert.timestamp}</div>
                   </div>
-                  <div className="bg-white border border-slate-100 rounded-xl p-4">
+                  <div className="bg-white border border-slate-100 rounded-lg p-4">
                     <div className="text-xs text-slate-400 mb-1">Distress intensity at trigger</div>
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
@@ -316,7 +316,7 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
                       <span className="text-sm font-bold text-red-600 shrink-0">{Math.round(alert.distress_score * 100)}%</span>
                     </div>
                   </div>
-                  <div className="col-span-2 bg-white border border-slate-100 rounded-xl p-4">
+                  <div className="col-span-2 bg-white border border-slate-100 rounded-lg p-4">
                     <div className="text-xs text-slate-400 mb-1">Reason</div>
                     <p className="text-sm text-slate-700 leading-relaxed">{alert.reason}</p>
                   </div>
@@ -324,7 +324,7 @@ function DistressEscalationCard({ data }: { data: FullResponse }) {
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+            <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-4 py-3">
               <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
               <div>
                 <div className="text-sm font-semibold text-green-700">No escalation</div>
@@ -363,7 +363,7 @@ function TrajectoryCard({ trajectory }: { trajectory: DemoTrajectoryPoint[] }) {
     >
       <div className="flex flex-col gap-3">
         {trajectory.map((pt, i) => (
-          <div key={i} className="border border-slate-100 rounded-xl overflow-hidden">
+          <div key={i} className="border border-slate-100 rounded-lg overflow-hidden">
             <div className="flex items-center gap-3 px-4 py-2.5 bg-slate-50 border-b border-slate-100">
               <span className="text-xs font-semibold text-slate-700">
                 {CHECKPOINT_LABEL[i] ?? `Turn ${pt.at_turn_index}`}
@@ -482,7 +482,7 @@ function ConfidenceGrid({ trajectory }: { trajectory: DemoTrajectoryPoint[] }) {
 
       {/* Evidence note panel */}
       {activeCell !== null && trajectory[activeCell.col] && (
-        <div ref={tooltipRef} className="mt-3 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3">
+        <div ref={tooltipRef} className="mt-3 bg-slate-50 border border-slate-100 rounded-lg px-4 py-3">
           <div className="flex items-center gap-2 mb-1.5">
             <span className="text-xs font-semibold text-slate-600">
               {DEMO_DIMS[activeCell.row].label} — T{trajectory[activeCell.col].at_turn_index}
@@ -551,7 +551,7 @@ export function EmotionalArcTab({ data }: { data: FullResponse }) {
       </div>
 
       {/* Chart + emotion strip */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6">
+      <div className="bg-white border border-slate-200 rounded-lg p-6">
         <div className="mb-5">
           <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
             Emotion Arc — Turn by Turn
@@ -605,7 +605,7 @@ export function EmotionalArcTab({ data }: { data: FullResponse }) {
                 const colour = EMOTION_HEX[turn.emotion] ?? '#94a3b8'
                 const intPct = turn.intensity != null ? Math.round(turn.intensity * 100) : null
                 return (
-                  <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-lg text-xs max-w-[220px] pointer-events-none">
+                  <div className="bg-white border border-slate-200 rounded-lg p-3.5 shadow-lg text-xs max-w-[220px] pointer-events-none">
                     <div className="flex items-center gap-2 mb-2">
                       <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: colour }} />
                       <span className="font-semibold text-slate-800">{turn.emotion}</span>
@@ -666,7 +666,7 @@ export function EmotionalArcTab({ data }: { data: FullResponse }) {
           </div>
 
           {selectedTurn && (
-            <div className="mt-3 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3">
+            <div className="mt-3 bg-slate-50 border border-slate-100 rounded-lg px-4 py-3">
               <div className="flex items-center gap-2 mb-1.5">
                 <span
                   className="text-xs px-2 py-0.5 rounded-full font-medium text-white"

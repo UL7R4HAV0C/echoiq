@@ -17,7 +17,7 @@ export function BorrowerTurnCard({ turn, segment, voiceFeature }: Props) {
 
   return (
     <div className={[
-      'border rounded-xl border-l-4 bg-white transition-shadow',
+      'border rounded-lg border-l-4 bg-white transition-shadow',
       emotionStyle.leftBorder, emotionStyle.border,
       turn.distress_flag ? 'ring-1 ring-red-300' : '',
     ].join(' ')}>

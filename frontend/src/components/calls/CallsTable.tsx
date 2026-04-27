@@ -18,7 +18,7 @@ interface StatCardProps {
 
 function StatCard({ label, value, icon, iconBg, iconColor }: StatCardProps) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5">
+    <div className="bg-white border border-slate-200 rounded-lg p-5">
       <div className={`w-11 h-11 rounded-lg flex items-center justify-center mb-3 ${iconBg}`}>
         <span className={iconColor}>{icon}</span>
       </div>

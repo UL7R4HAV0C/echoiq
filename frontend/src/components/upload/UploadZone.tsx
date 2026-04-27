@@ -39,14 +39,14 @@ export function UploadZone({ onFile }: Props) {
         onDrop={onDrop}
         onClick={() => inputRef.current?.click()}
         className={[
-          'border-2 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all',
+          'border-2 border-dashed rounded-lg p-12 text-center cursor-pointer transition-all',
           dragging
             ? 'border-brand-600 bg-brand-50'
             : 'border-brand-200 bg-white hover:border-brand-400 hover:bg-brand-50',
         ].join(' ')}
       >
         <div className="flex flex-col items-center gap-3">
-          <div className="w-12 h-12 bg-brand-50 rounded-xl flex items-center justify-center">
+          <div className="w-12 h-12 bg-brand-50 rounded-lg flex items-center justify-center">
             <Upload className="w-6 h-6 text-brand-600" />
           </div>
           <div>

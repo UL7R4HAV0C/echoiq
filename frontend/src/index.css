@@ -9,5 +9,7 @@
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
     font-family: 'Space Grotesk', sans-serif;
+    background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
+    background-size: 24px 24px;
   }
 }

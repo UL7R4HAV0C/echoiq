@@ -12,7 +12,7 @@ export function CallCard({ item }: { item: CallListItem }) {
     <Link
       to={`/calls/${item.alert_id}`}
       className={cn(
-        'group flex items-center gap-6 px-6 py-4 bg-white border border-slate-200 rounded-xl',
+        'group flex items-center gap-6 px-6 py-4 bg-white border border-slate-200 rounded-lg',
         'hover:border-brand-200 hover:bg-brand-50 hover:shadow-sm transition-all duration-150',
         item.distress_escalation && 'border-l-4 border-l-red-500',
       )}
