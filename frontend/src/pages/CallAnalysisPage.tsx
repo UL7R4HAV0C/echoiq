@@ -8,7 +8,6 @@ import { OverviewTab } from '@/components/analysis/tabs/OverviewTab'
 import { TurnByTurnTab } from '@/components/analysis/tabs/TurnByTurnTab'
 import { EmotionalArcTab } from '@/components/analysis/tabs/EmotionalArcTab'
 import { PreprocessingTab } from '@/components/analysis/tabs/PreprocessingTab'
-import { BonusTab } from '@/components/analysis/tabs/BonusTab'
 import { Spinner } from '@/components/ui/Spinner'
 
 export function CallAnalysisPage() {
@@ -68,7 +67,6 @@ export function CallAnalysisPage() {
         {activeTab === 'turns'         && <TurnByTurnTab data={data} />}
         {activeTab === 'arc'           && <EmotionalArcTab data={data} />}
         {activeTab === 'preprocessing' && <PreprocessingTab data={data} />}
-        {activeTab === 'bonus'         && <BonusTab data={data} />}
       </div>
     </div>
   )

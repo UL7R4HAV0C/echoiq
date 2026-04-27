@@ -1,11 +1,10 @@
-export type TabId = 'overview' | 'turns' | 'arc' | 'preprocessing' | 'bonus'
+export type TabId = 'overview' | 'turns' | 'arc' | 'preprocessing'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview',      label: 'Overview' },
   { id: 'preprocessing', label: 'Preprocessing' },
   { id: 'turns',         label: 'Turn-by-Turn' },
   { id: 'arc',           label: 'Emotional Arc' },
-  { id: 'bonus',         label: 'Bonus' },
 ]
 
 interface Props {

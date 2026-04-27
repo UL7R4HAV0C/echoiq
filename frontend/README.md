@@ -164,8 +164,7 @@ frontend/
     │           ├── OverviewTab.tsx
     │           ├── TurnByTurnTab.tsx
     │           ├── EmotionalArcTab.tsx
-    │           ├── PreprocessingTab.tsx
-    │           └── BonusTab.tsx
+    │           └── PreprocessingTab.tsx
     └── pages/
         ├── HomePage.tsx
         ├── UploadPage.tsx
@@ -180,7 +179,7 @@ frontend/
 |---|---|---|
 | `/` | `HomePage` | Call list with stat strip |
 | `/upload` | `UploadPage` | Upload audio or transcript JSON |
-| `/calls/:alert_id` | `CallAnalysisPage` | Full call analysis, 5 tabs |
+| `/calls/:alert_id` | `CallAnalysisPage` | Full call analysis, 4 tabs |
 
 `App.tsx` wraps all routes in a `min-h-screen bg-slate-50` div. `TopBar` is always rendered above the routes.
 
@@ -375,7 +374,7 @@ Full-width `bg-brand-50 border-b border-brand-100 px-6 py-5` strip.
 
 #### Tab Bar (`TabBar.tsx`)
 
-5 tabs, sticky at `top-14` (below TopBar), `z-40`.
+4 tabs, sticky at `top-14` (below TopBar), `z-40`.
 
 | Order | Tab ID | Label |
 |---|---|---|
@@ -383,7 +382,6 @@ Full-width `bg-brand-50 border-b border-brand-100 px-6 py-5` strip.
 | 2 | `preprocessing` | Preprocessing |
 | 3 | `turns` | Turn-by-Turn |
 | 4 | `arc` | Emotional Arc |
-| 5 | `bonus` | Bonus |
 
 Active: `border-b-2 border-brand-600 text-brand-600` · Inactive: `text-slate-500 hover:text-slate-800 hover:border-slate-300`
 
@@ -467,20 +465,29 @@ Matching logic: borrower segments are matched to analysis turns by `start_time`.
 
 ### Emotional Arc Tab
 
+**Stats strip (3 pills):** Avg Intensity · Dominant Emotion (with colour dot) · Distress Flags count.
+
 **Nivo `ResponsiveLine` chart:**
-- X-axis: turn index (borrower turns), Y-axis: intensity 0–1
-- Single "Intensity" series, `curve: "monotoneX"`, colour `#2563EB`, `enableArea: true`, `areaOpacity: 0.08`
-- Red dashed horizontal marker at `y = 0.8` (distress threshold)
-- Custom tooltip: coloured emotion dot + emotion name + timestamp + intensity % + rationale + "DISTRESS" flag if `distress_flag: true`
+- X-axis: turn timestamps, Y-axis: intensity 0–1
+- Single "Intensity" series, `curve: "monotoneX"`, colour `#2563EB`, `enableArea: true`, `areaOpacity: 0.07`
+- Points coloured by dominant emotion using `EMOTION_HEX`
+- Custom tooltip: coloured emotion dot + emotion name + timestamp + intensity % + rationale + "Distress escalation" flag if `distress_flag: true`
 
-**Emotion legend:** colour dot + name for all 10 emotions using `EMOTION_HEX`. Rendered in a wrap row below the chart.
+**Emotion strip:** clickable colour squares (one per borrower turn) — click to expand an inspection panel showing emotion badge, timestamp, intensity %, rationale, and distress flag.
 
-**Turn table:** one row per borrower turn — turn index, timestamp, emotion badge (coloured), intensity %, distress flag indicator.
+**Emotion legend:** colour dot + name for all 10 emotions using `EMOTION_HEX`.
 
-**Demographic Confidence Trajectory table:**
-- One row per `summary.demographic_confidence_trajectory` checkpoint (5 checkpoints)
-- Columns: Turn, Timestamp, Age, Gender, Education, Urban/Rural, Region — each shows confidence level as a coloured dot (green=high, amber=medium, slate=low)
-- Last column: note text from the checkpoint
+**Distress Escalation Alert card:**
+- "How does this work?" toggle (collapsed by default) — expands 3-step explanation cards: Tracked every turn → Threshold at 80% → Alert raised
+- Interactive bar chart: one bar per borrower turn, coloured by distress intensity (red = escalated >80%, light red = elevated 30–80%, blue = low); click or hover a bar to see turn details (distress score, dominant emotion, rationale) in a detail panel below
+- "Result for this call": green "No escalation" banner or red "Distress escalation triggered" banner with supervisor alert detail (triggered turn, timestamp, distress score at trigger, reason)
+
+**Demographic Confidence Trajectory card:**
+- One checkpoint card per `summary.demographic_confidence_trajectory` entry (up to 5)
+- Each card: checkpoint label (Start of call / 25% through / Halfway / 75% through / End of call) + turn index + timestamp
+- "Heard" note describing what cues were available at that point
+- 5-column confidence badge grid: Age · Gender · Education · Urban/Rural · Region — pill coloured green (high) / amber (medium) / slate (low)
+- Legend: high = clear signal · medium = some evidence · low = little evidence
 
 ---
 
@@ -497,12 +504,6 @@ Matching logic: borrower segments are matched to analysis turns by `start_time`.
 **Right — Audio Comparison card:**
 - Original upload: `<audio controls src={data.audio_url}>` — fallback text if not available
 - Cleaned audio (16 kHz mono): `<audio controls src={data.cleaned_audio_url}>` — fallback text if not available
-
----
-
-### Bonus Tab
-
-Contains distress escalation details, supervisor alert information, and demographic confidence trajectory tracking (full detail view). Displayed only when analysis data includes escalation or additional bonus fields.
 
 ---
 

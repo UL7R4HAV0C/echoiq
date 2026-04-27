@@ -226,8 +226,8 @@ React 18 SPA — Vite 6, TypeScript (strict), Tailwind CSS v3, Nivo charts, Reac
 | Route | Page | What it shows |
 |---|---|---|
 | `/` | Home | 4-stat strip (total calls, distress escalations, negative sentiment, top emotion) + paginated call card list |
-| `/upload` | Upload | Alert ID input, audio/transcript mode toggle, drag-drop zone, processing spinner with polling |
-| `/calls/:alert_id` | Analysis | 5-tab dashboard: Overview · Preprocessing · Turn-by-Turn · Emotional Arc · Bonus |
+| `/upload` | Upload | Alert ID input, drag-drop audio zone, optional metadata key–value accordion, processing spinner with polling |
+| `/calls/:alert_id` | Analysis | 4-tab dashboard: Overview · Preprocessing · Turn-by-Turn · Emotional Arc |
 
 **Analysis tabs:**
 
@@ -236,8 +236,7 @@ React 18 SPA — Vite 6, TypeScript (strict), Tailwind CSS v3, Nivo charts, Reac
 | Overview | Post-call summary + coaching flags · Voice feature averages (librosa) · Dialect card (group + markers + evidence) · Demographics table (5 dims + confidence) · Emotion Snapshot (Nivo grouped bar, first half vs second half) · Communication quality |
 | Preprocessing | Noise reduction method + sample rate info · Side-by-side `<audio>` controls for original and cleaned WAV |
 | Turn-by-Turn | One card per conversation segment — agent turns compact (`bg-slate-50`), borrower turns expand/collapse with emotion-coloured `border-l-4`, agent guidance always visible, librosa feature grid in expanded state |
-| Emotional Arc | Nivo `ResponsiveLine` — borrower intensity over turns, red dashed threshold at 0.80, custom tooltip with rationale · Demographic confidence trajectory table (5 checkpoints) |
-| Bonus | Distress escalation detail + supervisor alert info |
+| Emotional Arc | Nivo `ResponsiveLine` — borrower intensity over turns, emotion-coloured points, custom tooltip with rationale · Distress Escalation Alert (interactive bar chart per turn + supervisor alert result; "How does this work?" collapsible) · Demographic Confidence Trajectory (checkpoint cards with "Heard" note + 5-dim confidence badges) |
 
 **Local dev:**
 
