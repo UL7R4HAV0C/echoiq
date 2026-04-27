@@ -15,7 +15,7 @@ ACCOUNT_ID = "123456789012"
 S3_BUCKET  = "cn-fraud-analysis"
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IAM_DIR  = os.path.join(BASE_DIR, "config", "iam")
+IAM_DIR  = os.path.join(BASE_DIR, "backend", "config", "iam")
 
 LAMBDAS = {
     "L1":  ("lambda-start-transcription-fraud-analysis-role",    "lambda1-permissions.json"),

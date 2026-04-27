@@ -5,7 +5,7 @@ Canonical reference for the deployed pipeline. For per-endpoint request/response
 ## Topology
 
 ```
-                       Client (Next.js static)
+                       Client (Vite SPA)
                                 │
                   ┌─────────────┴──────────────┐
                   │                            │

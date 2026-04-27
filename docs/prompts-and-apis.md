@@ -587,22 +587,7 @@ Raw audio upload. `ext` ∈ `{mp3, wav, mp4, m4a, flac}`. Content-type set on up
 
 ## 2.2 `metadata/<alert_id>__<filename-stem>.json`
 
-Optional CRM metadata captured at upload time. Any subset of:
-
-```json
-{
-  "call_type": "OUTBOUND",
-  "call_time": "2026-03-15T10:02:00+05:30",
-  "call_id": "…",
-  "customer_id": "…",
-  "account_number": "…",
-  "customer_mobile": "…",
-  "analyst_id": "…",
-  "disposition_code": "…",
-  "recording_file": "…",
-  "account_holder_name": "Ramesh Kumar"
-}
-```
+Any key-value pairs sent at upload time, minus the four system keys (`alert_id`, `audio_url`, `audio_data`, `filename`). No fixed schema — callers decide what to include.
 
 ## 2.3 `transcriptions/<base>.json` (written by `EchoIQ_gemini_transcription`)
 
@@ -713,16 +698,7 @@ Upload audio as either a remote URL to fetch or base64 in the body. For files > 
 | `filename` | string | see below | Required when using `audio_data`. With `audio_url`, falls back to the URL's path basename. Must end with `.mp3`, `.wav`, `.mp4`, `.m4a`, or `.flac` once resolved. |
 | `audio_url` | string | one-of | HTTPS URL to fetch. Must resolve to ≤ 500 MB. |
 | `audio_data` | string | one-of | Base64-encoded audio bytes |
-| `call_type` | string | no | Free-text, common: `OUTBOUND` / `INBOUND` |
-| `call_time` | string | no | ISO-8601 recommended |
-| `call_id` | string | no | |
-| `customer_id` | string | no | |
-| `account_number` | string | no | |
-| `customer_mobile` | string | no | |
-| `analyst_id` | string | no | |
-| `disposition_code` | string | no | |
-| `recording_file` | string | no | |
-| `account_holder_name` | string | no | |
+| *(any key)* | any | no | All other fields are saved as metadata verbatim. No fixed schema — send whatever your system has. The four system keys above are the only ones stripped. |
 
 Exactly one of `audio_url` / `audio_data` must be present.
 
@@ -754,34 +730,6 @@ Exactly one of `audio_url` / `audio_data` must be present.
 | 409 | `DUPLICATE_ALERT_ID` | A file already exists under `audio/<alert_id>__*` |
 | 500 | `UPLOAD_FAILED` | S3 put failed |
 | 500 | `DOWNLOAD_FAILED` | Remote `audio_url` fetch failed |
-
----
-
----
-
-### `POST /upload-transcription` → `EchoIQ_receive_and_upload`
-
-Transcript-only upload path — no audio required. Saves the transcript to `transcriptions/` and invokes `EchoIQ_text_analysis` async. Analysis is written to `call_analysis/` with `dialect: null`, `demographics: null`, `communication_quality: null`, and all voice features absent (`intensity: null`, `distress_intensity: null` per turn).
-
-#### Request body (JSON)
-
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `alert_id` | string | yes | `^[a-zA-Z0-9_-]+$`. Auto-generated as `DEMO-<ts>` by the frontend if omitted by the caller. |
-| `transcription` | object | yes | Must contain `segments: [{speaker, text, start_time, end_time}]` |
-| `language_code` | string | no | BCP-47 (e.g. `hi-IN`). Falls back to `en-IN`. |
-| `account_holder_name` | string | no | Stored in the transcript JSON. |
-| `call_time` | string | no | ISO-8601 recommended. |
-
-#### 200 Response
-
-```json
-{ "success": true, "alert_id": "DEMO-XXXXX", "message": "Transcript received — analysis started." }
-```
-
-#### Error responses
-
-Same shape as `POST /upload`. Key codes: `MISSING_ALERT_ID`, `INVALID_ALERT_ID`, `MISSING_TRANSCRIPTION`, `MISSING_SEGMENTS`.
 
 ---
 
@@ -840,7 +788,7 @@ Attach metadata for a file uploaded via presigned URL (or overwrite metadata set
 
 #### Request body
 
-Same optional metadata fields as `POST /upload`. At least one field required.
+Any key-value pairs to attach as metadata. Same open schema as `POST /upload` — no fixed field list. At least one field required.
 
 #### 200 Response
 
@@ -949,7 +897,7 @@ Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_
 - `analysis.summary.demographic_confidence_trajectory` — 5-checkpoint array covering PS bonus "confidence rising turn-by-turn"
 - `analysis.summary.distress_escalation` + `analysis.summary.supervisor_alert` — PS bonus distress-trigger, computed Lambda-side (`probabilities.Distress >= 0.50` AND `distress_intensity >= 0.80`)
 - `analysis.turns[].distress_flag` — optional marker on turns that crossed the threshold
-- metadata fields — only present if `metadata/<base>.json` exists
+- metadata fields — merged flat from `metadata/<base>.json` if it exists; whatever key-value pairs were sent at upload time appear here
 
 #### 200 Response
 
@@ -961,17 +909,9 @@ Merged dashboard payload — combines `metadata/`, `transcriptions/`, and `call_
   "audio_url":         "https://…/audio/EFM-9978-17__OUT-2026-03-15-002.mp3",
   "cleaned_audio_url": "https://…/audio_cleaned/EFM-9978-17__OUT-2026-03-15-002.wav" | null,
 
-  // --- metadata fields (only present if metadata/<base>.json exists, any subset) ---
-  "call_type":           "OUTBOUND",
-  "call_time":           "2026-03-15T10:02:00+05:30",
-  "call_id":             "…",
-  "customer_id":         "…",
-  "account_number":      "…",
-  "customer_mobile":     "…",
-  "analyst_id":          "…",
-  "disposition_code":    "…",
-  "recording_file":      "…",
-  "account_holder_name": "Ramesh Kumar",
+  // --- metadata fields (merged flat — whatever was sent at upload time) ---
+  "<key>": "<value>",
+  // ...any key-value pairs the caller sent
 
   // --- transcription (always present if this endpoint returns 200) ---
   "speaker_count":         2,
@@ -1080,14 +1020,15 @@ Paginated list of calls, one summary row per `alert_id`. One summary row is buil
 | `account_holder_name` | string | From `metadata.account_holder_name` — `""` if no metadata |
 | `total_duration` | string | `MM:SS` from `transcriptions/` |
 | `language_code` | string | From `transcriptions/` — `""` if absent |
-| `dominant_emotion` | string | Most-frequent `turn.emotion` across the call's borrower turns (via `collections.Counter`). `""` if no analysis or no turns. Falls back to `turn.emotion` since `fused_emotion` is not emitted in the zip Lambda. |
+| `dominant_emotion` | string | Most-frequent `turn.emotion` across the call's borrower turns (via `collections.Counter`). `""` if no analysis or no turns. |
 | `overall_sentiment` | string | `analysis.summary.overall_sentiment` — `""` if no analysis |
 | `distress_escalation` | boolean | `analysis.summary.distress_escalation` — `false` if no analysis |
 | `coaching_flags_count` | integer | `len(analysis.summary.coaching_flags)` — `0` if no analysis |
 | `dialect_group` | string | `call_analysis.dialect.dialect_group` — `""` if no analysis |
-| `demographics_segment` | string | `call_analysis.demographics.occupation_segment.label`  — `""` if no analysis _or_ if that dimension is absent (the Gemini prompt currently returns `age_bracket` / `gender` / `education` / `urban_rural` / `region`; `occupation_segment` is therefore always empty under the current prompt — kept for forward-compat). |
+| `demographics_segment` | string | `call_analysis.demographics.occupation_segment.label` — `""` if absent |
 | `customer_stress` | string | `transcriptions.communication_quality.customerStress` — `""` if no signals |
 | `background_voices` | boolean | `transcriptions.communication_quality.backgroundVoices` — `false` if no signals |
+| `metadata` | object | Full raw metadata object as stored — all key-value pairs sent at upload time. `{}` if no metadata file exists. |
 
 #### Error response
 

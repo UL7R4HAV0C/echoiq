@@ -4,7 +4,7 @@ Region: `ap-south-1` (Mumbai). Account: `123456789012`.
 
 ## Resources
 
-- **Lambdas (10)** — `EchoIQ_*` prefix. 8 zip + 2 container (`voice_features`, partially `call_analysis` via container for future use). Includes `EchoIQ_text_analysis` (transcript-only path, invoked async by `receive_and_upload` on `POST /upload-transcription`).
+- **Lambdas (9)** — `EchoIQ_*` prefix. 7 zip + 1 container (`voice_features`).
 - **API Gateways (2)** — `EchoIQ_upload_api` (presigned URL + metadata + transcript upload) and `EchoIQ_results_api` (GET endpoints).
 - **S3 bucket** — `echoiq-demo-bucket` with 8 prefixes (`audio/`, `audio_cleaned/`, `transcriptions/`, `voice_features/`, `dialect_demographics/`, `call_analysis/`, `metadata/`, `fusion/`). EventBridge notifications enabled.
 - **Frontend** — S3 bucket `echoiq-demo-bucket-frontend` + CloudFront distribution `EDISTID12345XX`. Live at `https://d1234567890abc.cloudfront.net`. State saved in `scripts/frontend_deploy_state.json`.
@@ -27,7 +27,7 @@ python backend/lambdas/scripts/setup_api_gateways.py
 
 ### Iterative deploy (what you use daily)
 
-Deploy all 10 Lambdas:
+Deploy all 9 Lambdas:
 ```
 python backend/lambdas/scripts/deploy_all.py
 ```

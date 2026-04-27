@@ -1,7 +1,7 @@
 """Create 2 HTTP API Gateways (upload + results) and wire each to the matching Lambdas.
 
 Run from repo root (PowerShell):
-  python backend/lambdas/scripts/setup_api_gateways.py
+  python scripts/setup_api_gateways.py
 """
 import os
 import re
@@ -11,7 +11,7 @@ import boto3
 
 
 def _load_env():
-    env_file = Path(__file__).resolve().parent.parent.parent / ".env"
+    env_file = Path(__file__).resolve().parent.parent / "backend" / ".env"
     if env_file.exists():
         for line in env_file.read_text().splitlines():
             line = line.strip()

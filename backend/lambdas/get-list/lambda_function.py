@@ -86,6 +86,7 @@ def build_case(alert_id, transcription_key):
     call_type = ""
     call_time = ""
     account_holder_name = ""
+    metadata = {}
     metadata_key = find_file_by_alert_id(METADATA_PREFIX, alert_id)
     if metadata_key:
         try:
@@ -143,6 +144,7 @@ def build_case(alert_id, transcription_key):
         "demographics_segment": demographics_segment,
         "customer_stress": customer_stress,
         "background_voices": background_voices,
+        "metadata": metadata,
     }
 
 

@@ -1,11 +1,11 @@
-"""Create or update all 9 EchoIQ Lambdas with EchoIQ_ prefix, env vars, IAM role.
+"""Create or update all EchoIQ Lambdas with EchoIQ_ prefix, env vars, IAM role.
 
 Reads from backend/.env: LAMBDA_ROLE_ARN, AWS_ACCOUNT_ID, GEMINI_API_KEY, GEMINI_MODEL_PRO,
 GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_LITE, BEDROCK_EMOTION_PROMPT_ARN, BEDROCK_EMOTION_PROMPT_VERSION,
 BEDROCK_MODEL_ID.
 
 Run from repo root (PowerShell):
-  python backend/lambdas/scripts/deploy_all.py
+  python scripts/deploy_all.py
 """
 import io
 import os
@@ -24,7 +24,7 @@ BUCKET = "echoiq-demo-bucket"
 
 def _load_env():
     """Load backend/.env into os.environ if present."""
-    env_file = Path(__file__).resolve().parent.parent.parent / ".env"
+    env_file = Path(__file__).resolve().parent.parent / "backend" / ".env"
     if env_file.exists():
         for line in env_file.read_text().splitlines():
             line = line.strip()
@@ -41,7 +41,7 @@ ACCOUNT = os.environ["AWS_ACCOUNT_ID"]
 
 lmbd = boto3.client("lambda", region_name=REGION)
 
-LAMBDAS_DIR = Path(__file__).resolve().parent.parent / "lambdas"
+LAMBDAS_DIR = Path(__file__).resolve().parent.parent / "backend" / "lambdas"
 
 COMMON_ENV = {
     "REGION": REGION,  # AWS_REGION is auto-provided by Lambda; REGION is for API Lambdas that read it explicitly
@@ -82,26 +82,24 @@ def zip_dir(path: Path) -> bytes:
 CONFIGS = [
     {
         "name": "EchoIQ_receive_and_upload",
-        "dir": "receive-and-upload-fraud-analysis",
+        "dir": "receive-and-upload",
         "type": "zip",
         "env": {
             "S3_INPUT_PREFIX": "audio/",
             "METADATA_PREFIX": "metadata/",
-            "TRANSCRIPTIONS_PREFIX": "transcriptions/",
-            "TEXT_ANALYSIS_LAMBDA": "EchoIQ_text_analysis",
         },
         "timeout": 60,
     },
     {
         "name": "EchoIQ_presigned_url",
-        "dir": "generate-presigned-url-fraud-analysis",
+        "dir": "generate-presigned-url",
         "type": "zip",
         "env": {"S3_INPUT_PREFIX": "audio/", "URL_EXPIRY": "900"},
         "timeout": 30,
     },
     {
         "name": "EchoIQ_gemini_transcription",
-        "dir": "gemini-transcription-fraud-analysis",
+        "dir": "gemini-transcription",
         "type": "zip",
         "env": {
             "S3_INPUT_PREFIX": "audio/",
@@ -159,7 +157,7 @@ CONFIGS = [
     },
     {
         "name": "EchoIQ_call_analysis",
-        "dir": "call-analysis-fraud-analysis",
+        "dir": "call-analysis",
         "type": "zip",
         "env": {
             "INPUT_PREFIX": "voice_features/",
@@ -175,7 +173,7 @@ CONFIGS = [
     },
     {
         "name": "EchoIQ_get_results",
-        "dir": "get-results-fraud-analysis",
+        "dir": "get-results",
         "type": "zip",
         "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
                 "AUDIO_PREFIX": "audio/", "CLEANED_AUDIO_PREFIX": "audio_cleaned/"},
@@ -183,7 +181,7 @@ CONFIGS = [
     },
     {
         "name": "EchoIQ_get_full",
-        "dir": "get-full-fraud-analysis",
+        "dir": "get-full",
         "type": "zip",
         "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
                 "AUDIO_PREFIX": "audio/", "CLEANED_AUDIO_PREFIX": "audio_cleaned/",
@@ -192,26 +190,12 @@ CONFIGS = [
     },
     {
         "name": "EchoIQ_get_list",
-        "dir": "get-list-fraud-analysis",
+        "dir": "get-list",
         "type": "zip",
         "env": {"TRANSCRIPTIONS_PREFIX": "transcriptions/", "ANALYSIS_PREFIX": "call_analysis/",
                 "METADATA_PREFIX": "metadata/"},
         "timeout": 60,
         "memory": 512,
-    },
-    {
-        "name": "EchoIQ_text_analysis",
-        "dir": "text-analysis",
-        "type": "zip",
-        "env": {
-            "TRX_PREFIX": "transcriptions/",
-            "OUTPUT_PREFIX": "call_analysis/",
-            "PROMPT_ARN": os.environ["BEDROCK_EMOTION_PROMPT_ARN"],
-            "PROMPT_VERSION": os.environ["BEDROCK_EMOTION_PROMPT_VERSION"],
-            "BEDROCK_MODEL_ID": os.environ["BEDROCK_MODEL_ID"],
-        },
-        "timeout": 900,
-        "memory": 1024,
     },
 ]
 
