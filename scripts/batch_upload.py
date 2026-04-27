@@ -38,8 +38,8 @@ BATCH_SIZE      = 3
 BATCH_WAIT_SECS = 15 * 60   # 15 minutes
 
 BASE_DIR       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RECORDINGS_DIR = os.path.join(BASE_DIR, "data", "recordings")
-ALERT_JSON_DIR = os.path.join(BASE_DIR, "data", "metadata")
+RECORDINGS_DIR = os.path.join(BASE_DIR, "backend", "data", "recordings")
+ALERT_JSON_DIR = os.path.join(BASE_DIR, "backend", "data", "metadata")
 
 s3 = boto3.client("s3", region_name=REGION)
 

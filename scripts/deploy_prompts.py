@@ -1,11 +1,11 @@
 """Deploy the EchoIQ emotion prompt to Bedrock Prompt Management.
 
 Creates or updates a Bedrock prompt named `EchoIQ_echoiq_emotion_analysis` from
-`backend/lambdas/config/prompts/fraud-analysis-prompt.json`. Uses boto3 directly to avoid the
+`backend/config/prompts/fraud-analysis-prompt.json`. Uses boto3 directly to avoid the
 garbled-text issue that happens when large prompt bodies are shelled through the AWS CLI.
 
 Run from repo root (PowerShell):
-  python backend/lambdas/scripts/deploy_prompts.py
+  python scripts/deploy_prompts.py
 """
 import json
 import os
@@ -16,7 +16,7 @@ import boto3
 REGION = "ap-south-1"
 PROMPT_NAME = "EchoIQ_echoiq_emotion_analysis"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROMPT_FILE = os.path.join(PROJECT_ROOT, "config", "prompts", "fraud-analysis-prompt.json")
+PROMPT_FILE = os.path.join(PROJECT_ROOT, "backend", "config", "prompts", "fraud-analysis-prompt.json")
 
 
 def load_config():

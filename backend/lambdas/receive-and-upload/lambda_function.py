@@ -7,15 +7,12 @@ from urllib.parse import urlparse
 from urllib.request import urlopen, Request
 from urllib.error import URLError, HTTPError
 
-AWS_REGION             = os.environ["AWS_REGION"]
-S3_BUCKET              = os.environ["S3_BUCKET"]
-S3_INPUT_PREFIX        = os.environ["S3_INPUT_PREFIX"]
-METADATA_PREFIX        = os.environ["METADATA_PREFIX"]
-TRANSCRIPTIONS_PREFIX  = os.environ["TRANSCRIPTIONS_PREFIX"]   # transcriptions/
-TEXT_ANALYSIS_LAMBDA   = os.environ["TEXT_ANALYSIS_LAMBDA"]    # EchoIQ_text_analysis
+AWS_REGION      = os.environ["AWS_REGION"]
+S3_BUCKET       = os.environ["S3_BUCKET"]
+S3_INPUT_PREFIX = os.environ["S3_INPUT_PREFIX"]
+METADATA_PREFIX = os.environ["METADATA_PREFIX"]
 
-s3             = boto3.client("s3",     region_name=AWS_REGION)
-lambda_client  = boto3.client("lambda", region_name=AWS_REGION)
+s3 = boto3.client("s3", region_name=AWS_REGION)
 
 ALERT_ID_PATTERN = re.compile(r'^[a-zA-Z0-9_-]+$')
 SUPPORTED_EXTENSIONS = ['.mp3', '.wav', '.mp4', '.m4a', '.flac']
@@ -27,11 +24,8 @@ MAX_DOWNLOAD_SIZE = 500 * 1024 * 1024  # 500 MB
 # % can cause double-encoding
 _UNSAFE_KEY_CHARS = str.maketrans({'+': '-', '#': '-', '%': '-'})
 
-METADATA_FIELDS = [
-    "call_type", "call_time", "call_id", "customer_id",
-    "account_number", "customer_mobile", "analyst_id",
-    "disposition_code", "recording_file", "account_holder_name",
-]
+# Keys that control the upload path — never stored as metadata
+_SYSTEM_KEYS = {"alert_id", "audio_url", "audio_data", "filename"}
 
 
 def lambda_handler(event, context):
@@ -41,7 +35,6 @@ def lambda_handler(event, context):
     Routes:
     - POST /upload                — upload audio (url or base64) + optional metadata
     - POST /metadata/{alert_id}   — save metadata for a presigned-URL upload
-    - POST /upload-transcription  — upload a pre-existing transcript (text-only path)
     """
     print("Received event:", json.dumps(event))
 
@@ -52,105 +45,12 @@ def lambda_handler(event, context):
             return handle_upload(event)
         elif path == "/metadata/{alert_id}" or path.startswith("/metadata/"):
             return handle_metadata(event)
-        elif path == "/upload-transcription":
-            return handle_upload_transcription(event)
         else:
             return error_response(404, "NOT_FOUND", "Endpoint not found")
 
     except Exception as e:
         print(f"Error: {str(e)}")
         return error_response(500, "INTERNAL_ERROR", f"Internal error: {str(e)}")
-
-
-def handle_upload_transcription(event):
-    """Handle POST /upload-transcription — save a pre-existing transcript and kick off text analysis.
-
-    Expected body:
-    {
-      "alert_id":      "ALT001",                      // required
-      "segments":      [...],                          // required — [{speaker, text, start_time, end_time}]
-      "language_code": "en-IN",                        // optional, defaults to en-IN
-      // optional call metadata
-      "call_type": "...", "call_time": "...", "account_holder_name": "...", ...
-    }
-    """
-    body = parse_request_body(event)
-    if not body:
-        return error_response(400, "INVALID_REQUEST", "Missing or invalid request body")
-
-    alert_id = body.get("alert_id", "").strip()
-    if not alert_id:
-        return error_response(400, "MISSING_ALERT_ID", "alert_id is required")
-    if not ALERT_ID_PATTERN.match(alert_id):
-        return error_response(400, "INVALID_ALERT_ID",
-            "alert_id must contain only alphanumeric characters, hyphens, and underscores")
-
-    segments = (body.get("transcription") or {}).get("segments")
-    if not segments or not isinstance(segments, list):
-        return error_response(400, "MISSING_SEGMENTS", "transcription.segments array is required")
-
-    language_code = body.get("language_code") or (body.get("transcription") or {}).get("language_code") or "en-IN"
-    total_duration = segments[-1].get("end_time", "00:00") if segments else "00:00"
-    base_name = f"{alert_id}__transcript"
-
-    # Check for duplicate
-    trx_key = f"{TRANSCRIPTIONS_PREFIX}{base_name}.json"
-    try:
-        s3.head_object(Bucket=S3_BUCKET, Key=trx_key)
-        return error_response(409, "DUPLICATE_ALERT_ID", "A transcript with this alert_id already exists")
-    except s3.exceptions.ClientError:
-        pass
-
-    transcription_json = {
-        "alert_id":      alert_id,
-        "file_name":     "",
-        "total_duration": total_duration,
-        "language_code": language_code,
-        "speaker_count": len({seg.get("speaker") for seg in segments}),
-        "segment_count": len(segments),
-        "communication_quality": None,
-        "transcription": {"segments": segments},
-    }
-    s3.put_object(
-        Bucket=S3_BUCKET, Key=trx_key,
-        Body=json.dumps(transcription_json, ensure_ascii=False).encode("utf-8"),
-        ContentType="application/json",
-    )
-    print(f"Saved transcript → s3://{S3_BUCKET}/{trx_key}")
-
-    # Save optional metadata fields
-    metadata = {k: body[k] for k in METADATA_FIELDS if k in body}
-    if metadata:
-        meta_key = f"{METADATA_PREFIX}{base_name}.json"
-        s3.put_object(
-            Bucket=S3_BUCKET, Key=meta_key,
-            Body=json.dumps(metadata, ensure_ascii=False).encode("utf-8"),
-            ContentType="application/json",
-        )
-        print(f"Saved metadata → s3://{S3_BUCKET}/{meta_key}")
-
-    # Invoke text_analysis Lambda asynchronously
-    lambda_client.invoke(
-        FunctionName=TEXT_ANALYSIS_LAMBDA,
-        InvocationType="Event",
-        Payload=json.dumps({"alert_id": alert_id, "base_name": base_name}).encode("utf-8"),
-    )
-    print(f"Invoked {TEXT_ANALYSIS_LAMBDA} async for alert_id={alert_id}")
-
-    return {
-        "statusCode": 200,
-        "headers": {
-            "Content-Type": "application/json",
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "Content-Type,x-api-key",
-            "Access-Control-Allow-Methods": "POST,OPTIONS",
-        },
-        "body": json.dumps({
-            "success":   True,
-            "message":   "Transcript received. Analysis in progress.",
-            "alert_id":  alert_id,
-        }),
-    }
 
 
 def handle_upload(event):
@@ -173,7 +73,7 @@ def handle_upload(event):
         return error_response(409, "DUPLICATE_ALERT_ID",
             "A recording with this alert_id already exists")
 
-    metadata = {k: body[k] for k in METADATA_FIELDS if k in body}
+    metadata = {k: v for k, v in body.items() if k not in _SYSTEM_KEYS}
 
     if "audio_url" in body:
         return handle_audio_url(body["audio_url"], body.get("filename"), alert_id, metadata)
@@ -207,10 +107,9 @@ def handle_metadata(event):
     if not body:
         return error_response(400, "INVALID_REQUEST", "Missing or invalid request body")
 
-    metadata = {k: body[k] for k in METADATA_FIELDS if k in body}
+    metadata = {k: v for k, v in body.items() if k not in _SYSTEM_KEYS}
     if not metadata:
-        return error_response(400, "MISSING_METADATA",
-            f"At least one metadata field is required. Valid fields: {', '.join(METADATA_FIELDS)}")
+        return error_response(400, "MISSING_METADATA", "At least one metadata field is required")
 
     # Derive filename stem from the existing audio key: audio/{alert_id}__{filename}
     audio_filename = audio_key[len(S3_INPUT_PREFIX):]

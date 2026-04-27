@@ -113,13 +113,7 @@ def get_full(alert_id):
     if metadata_key:
         try:
             metadata = read_s3_json(metadata_key)
-            for field in [
-                "call_type", "call_time", "call_id", "customer_id",
-                "account_number", "customer_mobile", "analyst_id",
-                "disposition_code", "recording_file", "account_holder_name",
-            ]:
-                if field in metadata:
-                    result[field] = metadata[field]
+            result.update(metadata)
         except Exception as e:
             print(f"ERROR:GET_FULL_FAILED alert_id={alert_id} source=metadata error={str(e)}")
 
