@@ -7,6 +7,11 @@ A multimodal (audio + transcript) system that analyses collections calls turn-by
 
 **Author:** Pranshu — backend, AWS deployment, ML and frontend
 
+[![EchoIQ demo video](docs/demo/echoiq-demo.jpg)](docs/demo/echoiq-demo.mp4)
+
+*20-second demo (click to play). Music: "Happy Beats / Business Moves vol. 10" by Sascha Ende, [ende.app](https://ende.app), licensed CC BY 4.0.*
+
+
 ---
 
 ## What EchoIQ does

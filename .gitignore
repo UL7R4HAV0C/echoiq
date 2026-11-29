@@ -61,3 +61,5 @@ pu.json
 
 # Local S3 scratch pulls (docs/s3-download/ is regenerated via backend/lambdas/scripts/download_s3.py)
 docs/s3-download/
+
+brag-output/
