@@ -397,7 +397,6 @@ for fn_name, expected_vars in SPOT_CHECKS.items():
 
 hdr("DONE — Review any [MISSING] or [WARN] lines above")
 print()
-print("  To update docs/master-infrastructure-inventory.md:")
 print("  - Copy Lambda ARNs from section 1")
 print("  - Copy EventBridge rule ARNs from section 2")
 print("  - Copy Bedrock prompt template body from section 3")

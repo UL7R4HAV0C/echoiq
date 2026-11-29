@@ -534,7 +534,6 @@ All scripts live in `scripts/` (repo root) and run from PowerShell at the repo r
 | `setup_triggers.py` | `python scripts/setup_triggers.py` | Wire S3 notifications + EventBridge rule for pipeline triggers |
 | `setup_bucket_public.py` | `python scripts/setup_bucket_public.py` | Make `audio/` and `audio_cleaned/` publicly readable (for frontend audio player) |
 | `update_iam_policies.py` | `python scripts/update_iam_policies.py` | Apply per-Lambda IAM permission JSONs from `config/iam/` |
-| `clear_logs.py` | `python scripts/clear_logs.py` | Delete CloudWatch log groups (Lambda recreates fresh on next run) |
 | `batch_upload.py` | `python scripts/batch_upload.py` | Bulk-upload audio files from `backend/data/recordings/` via presigned URLs |
 
 **Container Lambdas** (`voice-features`, `call-analysis`) are deployed via Docker — see `lambdas/voice-features/Dockerfile`. Build and push in Git Bash:

@@ -1,6 +1,6 @@
 # Architecture — EchoIQ
 
-Canonical reference for the deployed pipeline. For per-endpoint request/response shape see `prompts-and-apis.md`. For acceptance criteria mapping see `problem-statement.md`.
+Canonical reference for the deployed pipeline. For per-endpoint request/response shape see `prompts-and-apis.md`.
 
 ## Topology
 

@@ -74,9 +74,7 @@ Any Lambda dir containing a `requirements.txt` has its deps vendored into the zi
 | Script | Purpose |
 |---|---|
 | `list_openai_models.py` | Lists OpenAI models available to your key, grouped by audio-capable / realtime / text / other. Used once to pick `OPENAI_MODEL_*` values. |
-| `download_s3.py` | Interactive S3 browser — download by prefix, by filename/alert_id, or delete by alert_id(s) or full filename stem. Points at `echoiq-demo-bucket`. |
 | `deploy_frontend.py` | Builds the Vite frontend and deploys to S3 + CloudFront. First run creates resources; re-runs reuse existing bucket/distribution and invalidate cache. |
-| `clear_logs.py` | Wipes CloudWatch log groups for the Lambdas. |
 | `tail.py` / `logs.py` | Tail log groups without needing the full CloudWatch console. |
 | `batch_upload.py` | Bulk seed audio into `audio/` for testing. |
 
