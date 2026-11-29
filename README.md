@@ -64,16 +64,12 @@ echoiq/
 │   ├── setup_triggers.py
 │   ├── setup_bucket_public.py
 │   ├── update_iam_policies.py
-│   ├── batch_upload.py
-│   ├── clear_logs.py
-│   └── download_s3.py
+│   └── batch_upload.py
 ├── docs/
 │   ├── architecture.md       # Pipeline topology + S3 layout + LLM chain
 │   ├── aws-deployment.md     # All deployed resources + deploy commands
-│   ├── problem-statement.md  # Full hackathon PS + our scope decisions
 │   └── model-testing.md      # Fused AUC experiment — data, model, deliverables
 ├── docker-compose.yml        # Frontend dev only (backend is Lambda)
-└── CLAUDE.md                 # Claude Code project instructions
 ```
 
 ---
@@ -297,8 +293,6 @@ python scripts/deploy_frontend.py
 | Script | Purpose |
 |---|---|
 | `batch_upload.py` | Bulk seed audio files from `backend/data/recordings/` into S3 for testing |
-| `download_s3.py` | Interactive S3 browser — download by prefix, alert_id, or filename |
-| `clear_logs.py` | Wipe CloudWatch log groups for all Lambdas |
 | `update_iam_policies.py` | Re-apply IAM policies from `backend/config/iam/` to live Lambda roles |
 | `setup_bucket_public.py` | Make S3 bucket objects publicly readable (run once for audio URL access) |
 
@@ -494,7 +488,6 @@ See `docs/model-testing.md` for full training code, fallback plan (MFCCs, Random
 
 ## Hard rules
 
-- **Never run `aws` CLI from WSL** — not installed there. Use CMD one-liners or boto3 scripts from PowerShell.
 - **Never commit `backend/.env`** — contains API keys and AWS credentials.
 - **Never use `AWS_REGION` as a Lambda env var** — reserved, throws `InvalidParameterValueException`. Use `REGION`.
 - **Never send `temperature` to Claude Opus 4.7** — rejected. Model samples internally.
@@ -522,7 +515,6 @@ See `docs/model-testing.md` for full training code, fallback plan (MFCCs, Random
 |---|---|
 | `docs/architecture.md` | Full pipeline topology, Lambda table, LLM chain, S3 layout, fan-in logic, distress escalation, EventBridge wiring |
 | `docs/aws-deployment.md` | All deployed AWS resources, every deploy command, env var groups, deployment patterns to avoid |
-| `docs/problem-statement.md` | Full verbatim hackathon PS (input spec, emotion/dialect/demographic tables, acceptance criteria) + our scope decisions |
 | `docs/model-testing.md` | Fused AUC experiment: features, model code, metrics, deliverables, fallback plan, dataset sources |
 | `backend/README.md` | Per-Lambda detail, Bedrock prompt schema, S3 layout, full env var reference, deploy script table |
 | `frontend/README.md` | Full frontend reference: Docker setup, design system, every page and tab, API layer, TypeScript types |
