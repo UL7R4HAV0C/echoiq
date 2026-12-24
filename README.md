@@ -523,3 +523,9 @@ See `docs/model-testing.md` for full training code, fallback plan (MFCCs, Random
 | `docs/model-testing.md` | Fused AUC experiment: features, model code, metrics, deliverables, fallback plan, dataset sources |
 | `backend/README.md` | Per-Lambda detail, Bedrock prompt schema, S3 layout, full env var reference, deploy script table |
 | `frontend/README.md` | Full frontend reference: Docker setup, design system, every page and tab, API layer, TypeScript types |
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). The music in the demo video is not covered by it: it is licensed CC BY 4.0, as credited above.
